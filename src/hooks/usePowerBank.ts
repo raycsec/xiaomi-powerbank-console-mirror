@@ -7,14 +7,17 @@ import type {
   HidTransport,
   HistoryEntry,
   Qi2Status,
+  SessionAlert,
   TempModelInfo,
 } from "../types/domain.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HidClient } from "../hid/HidClient.js";
 import { WebHidTransport } from "../hid/WebHidTransport.js";
+import { shouldQueryTempModel } from "../protocol/cellIdentity.js";
 import { TIMEOUT_MS } from "../protocol/constants.js";
 
 const AUTO_REFRESH_INTERVAL_MS = 3000;
+const MAX_HISTORY_RECORDS = 500;
 
 export function usePowerBank() {
   const [status, setStatus] = useState<"idle" | "connecting" | "connected">("idle");
@@ -29,6 +32,7 @@ export function usePowerBank() {
   const [qi2Busy, setQi2Busy] = useState(false);
   const [qi2Stage, setQi2Stage] = useState("");
   const [qi2Error, setQi2Error] = useState("");
+  const [sessionAlert, setSessionAlert] = useState<SessionAlert | null>(null);
   const [logs, setLogs] = useState<HidLogEntry[]>([]);
 
   const clientRef = useRef<HidClient | null>(null);
@@ -40,6 +44,8 @@ export function usePowerBank() {
   const refreshingRef = useRef(false);
   const qi2BusyRef = useRef(false);
   const lastHistoryCountRef = useRef(-1);
+  const manualDisconnectedRef = useRef(false);
+  const recoveryAttemptedRef = useRef(false);
 
   const appendLog = useCallback((entry: HidLogEntry) => {
     const next = [...logsRef.current.slice(-299), entry];
@@ -60,6 +66,18 @@ export function usePowerBank() {
     refreshingRef.current = false;
   }, []);
 
+  const resetSessionState = useCallback(() => {
+    helloRef.current = null;
+    setStatus("idle");
+    setHello(null);
+    setBattery(null);
+    setCells([]);
+    setCellIds({});
+    setTempModel(null);
+    setHistory([]);
+    setQi2Status(null);
+  }, []);
+
   const applyCellSensorMask = (cellList: CellStatus[], helloInfo: HandshakeResult | null): CellStatus[] => {
     const maxSensors = helloInfo?.modelConfig?.display?.maxTemperatureSensors;
     return maxSensors != null
@@ -69,18 +87,31 @@ export function usePowerBank() {
 
   const fetchHistoryIfNeeded = useCallback(async (client: HidClient, batt: BatteryInfo, helloInfo: HandshakeResult | null, force = false) => {
     if (!force && batt.historyErrorCount === lastHistoryCountRef.current) return;
-    lastHistoryCountRef.current = batt.historyErrorCount;
-    if (batt.historyErrorCount > 0) {
-      const minTs = helloInfo?.modelConfig?.capabilities?.historyMinTimestamp ?? 0;
-      const all: HistoryEntry[] = [];
-      for (let start = 1; start <= Math.min(100, batt.historyErrorCount); start += 7) {
-        const end = Math.min(batt.historyErrorCount, start + 6);
-        const batch = await client.getHistory(start, end, minTs);
-        all.push(...batch);
-      }
-      setHistory(all.sort((a, b) => b.timestamp - a.timestamp));
-    } else {
+    if (batt.historyErrorCount <= 0) {
+      lastHistoryCountRef.current = 0;
       setHistory([]);
+      return;
+    }
+    const minTs = helloInfo?.modelConfig?.capabilities?.historyMinTimestamp ?? 0;
+    const totalToFetch = Math.min(MAX_HISTORY_RECORDS, batt.historyErrorCount);
+    const all: HistoryEntry[] = [];
+    let completedAll = true;
+
+    for (let start = 1; start <= totalToFetch; start += 7) {
+      if (!client.opened || qi2BusyRef.current) {
+        completedAll = false;
+        break;
+      }
+      const end = Math.min(totalToFetch, start + 6);
+      const batch = await client.getHistory(start, end, minTs);
+      all.push(...batch);
+    }
+
+    if (completedAll) {
+      lastHistoryCountRef.current = batt.historyErrorCount;
+    }
+    if (all.length > 0 || completedAll) {
+      setHistory(all.sort((a, b) => b.timestamp - a.timestamp));
     }
   }, []);
 
@@ -113,16 +144,23 @@ export function usePowerBank() {
       const cellList = batt.cellCount > 0 ? await client.getCellStatus(batt.cellCount) : [];
       setCells(applyCellSensorMask(cellList, helloInfo));
 
-      if (helloInfo?.modelConfig?.capabilities?.supportsTempModelQuery) {
+      const needTempModel = shouldQueryTempModel(
+        helloInfo?.modelId,
+        Boolean(helloInfo?.modelConfig?.capabilities?.supportsTempModelQuery),
+      );
+      if (needTempModel) {
         try {
           setTempModel(await client.getTempModel());
         } catch {
           setTempModel(null);
         }
+      } else {
+        setTempModel(null);
       }
 
       const ids: Record<number, BatteryIdInfo> = {};
       for (let i = 1; i <= Math.min(batt.cellCount, 8); i += 1) {
+        if (!client.opened || qi2BusyRef.current) break;
         try {
           ids[i] = await client.getBatteryId(i);
         } catch {}
@@ -185,52 +223,79 @@ export function usePowerBank() {
     }
   }, [appendLog, startBackgroundTasks, stopBackgroundTasks]);
 
-  const startSession = useCallback(async (transport: HidTransport) => {
+  const startSession = useCallback(async (transport: HidTransport, options: { silentRecovery?: boolean } = {}) => {
     setStatus("connecting");
     setQi2Error("");
+    if (!options.silentRecovery) {
+      setSessionAlert(null);
+    }
     lastHistoryCountRef.current = -1;
     logsRef.current = [];
     setLogs([]);
+
     const client = new HidClient(transport, {
       onLog: appendLog,
+      onHeartbeatLost: () => {
+        setSessionAlert({
+          titleKey: "alert_heartbeat_lost_title",
+          bodyKey: "alert_heartbeat_lost_body",
+        });
+      },
       onDisconnect: () => {
         stopBackgroundTasks();
-        helloRef.current = null;
-        setStatus("idle");
-        setHello(null);
-        setBattery(null);
+        clientRef.current = null;
+        resetSessionState();
       },
     });
     clientRef.current = client;
-    await client.open();
-    const helloInfo = await client.handshake();
-    helloRef.current = helloInfo;
-    setHello(helloInfo);
-    setStatus("connected");
-    await loadInitialSnapshot(client, helloInfo);
-    startBackgroundTasks(client, helloInfo);
-  }, [appendLog, loadInitialSnapshot, startBackgroundTasks, stopBackgroundTasks]);
+
+    try {
+      await client.open();
+      const helloInfo = await client.handshake();
+      helloRef.current = helloInfo;
+      setHello(helloInfo);
+      setStatus("connected");
+      await loadInitialSnapshot(client, helloInfo);
+      startBackgroundTasks(client, helloInfo);
+    } catch (err) {
+      stopBackgroundTasks();
+      clientRef.current = null;
+      await client.close().catch(() => {});
+      resetSessionState();
+      if (!options.silentRecovery) {
+        setSessionAlert({
+          titleKey: "alert_handshake_failed_title",
+          bodyKey: "alert_handshake_failed_body",
+        });
+      }
+    }
+  }, [appendLog, loadInitialSnapshot, resetSessionState, startBackgroundTasks, stopBackgroundTasks]);
 
   const connectWebHid = useCallback(async () => {
+    manualDisconnectedRef.current = false;
     const transport = await WebHidTransport.request();
     if (!transport) return;
-    await startSession(transport);
+    await startSession(transport, { silentRecovery: false });
+  }, [startSession]);
+
+  const recoverOpenedDevice = useCallback(async () => {
+    if (manualDisconnectedRef.current || clientRef.current?.opened) return;
+    try {
+      const transport = await WebHidTransport.findAuthorizedForRecovery();
+      if (!transport || manualDisconnectedRef.current || clientRef.current?.opened) return;
+      await startSession(transport, { silentRecovery: true });
+    } catch {
+    }
   }, [startSession]);
 
   const disconnect = useCallback(async () => {
+    manualDisconnectedRef.current = true;
     stopBackgroundTasks();
     const client = clientRef.current;
     clientRef.current = null;
-    helloRef.current = null;
     if (client) await client.disconnect();
-    setStatus("idle");
-    setHello(null);
-    setBattery(null);
-    setCells([]);
-    setCellIds({});
-    setHistory([]);
-    setQi2Status(null);
-  }, [stopBackgroundTasks]);
+    resetSessionState();
+  }, [resetSessionState, stopBackgroundTasks]);
 
   const toggleQi2 = useCallback(async (targetEnabled: boolean) => {
     const client = clientRef.current;
@@ -255,6 +320,28 @@ export function usePowerBank() {
     }
   }, [hello]);
 
+  useEffect(() => {
+    if (recoveryAttemptedRef.current) return;
+    recoveryAttemptedRef.current = true;
+    void recoverOpenedDevice();
+  }, [recoverOpenedDevice]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const handleVisibilityChange = () => {
+      if (document.hidden) return;
+      const client = clientRef.current;
+      if (!client?.opened || qi2BusyRef.current || client.lastHeartbeatAt <= 0) return;
+      const elapsed = Date.now() - client.lastHeartbeatAt;
+      if (elapsed <= TIMEOUT_MS.VISIBILITY_HEARTBEAT_STALE) return;
+      if (!noChargeModeRef.current) {
+        void client.sendHeartbeat();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
   useEffect(() => () => stopBackgroundTasks(), [stopBackgroundTasks]);
 
   return {
@@ -273,9 +360,12 @@ export function usePowerBank() {
     qi2Busy,
     qi2Stage,
     qi2Error,
+    sessionAlert,
+    dismissSessionAlert: () => setSessionAlert(null),
     logs,
     appendExternalLog: appendLog,
     connectWebHid,
+    recoverOpenedDevice,
     disconnect,
     refresh: () => clientRef.current && refreshLive(clientRef.current, hello, true),
     toggleQi2,

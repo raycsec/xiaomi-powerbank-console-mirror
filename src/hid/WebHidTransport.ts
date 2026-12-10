@@ -2,6 +2,14 @@ import type { HidDeviceInfo, HidTransport } from "../types/domain.js";
 import { HID_FILTERS, REPORT_ID } from "../protocol/constants.js";
 import { checkWebHidSupport } from "./browserSupport.js";
 
+function matchesXiaomiFilters(device: HIDDevice): boolean {
+  return HID_FILTERS.some(
+    (f) =>
+      (f.vendorId == null || device.vendorId === f.vendorId) &&
+      (f.productId == null || device.productId === f.productId),
+  );
+}
+
 export class WebHidTransport implements HidTransport {
   readonly device: HIDDevice;
   readonly kind = "webhid" as const;
@@ -18,6 +26,21 @@ export class WebHidTransport implements HidTransport {
 
   static isSupported(): boolean {
     return checkWebHidSupport().supported;
+  }
+
+  static async listAuthorized(): Promise<HIDDevice[]> {
+    if (!WebHidTransport.isSupported() || !navigator.hid) return [];
+    const devices = await navigator.hid.getDevices();
+    return devices.filter(matchesXiaomiFilters);
+  }
+
+  static async findAuthorizedForRecovery(): Promise<WebHidTransport | null> {
+    const matched = await WebHidTransport.listAuthorized();
+    if (!matched.length) return null;
+    const opened = matched.find((d) => d.opened);
+    if (opened) return new WebHidTransport(opened);
+    if (matched.length === 1) return new WebHidTransport(matched[0]);
+    return null;
   }
 
   static async request(): Promise<WebHidTransport | null> {

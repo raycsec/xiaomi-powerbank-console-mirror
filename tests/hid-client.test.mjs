@@ -4,12 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { HidClient } from "../src/hid/HidClient.js";
 import { MockHidTransport } from "../src/hid/MockHidTransport.js";
+import { WebHidTransport } from "../src/hid/WebHidTransport.js";
 import { resolveModelConfig } from "../src/config/models.js";
 import { buildCommandFrame, bytesToHex } from "../src/protocol/codec.js";
 import { CMD } from "../src/protocol/constants.js";
 import { buildEncryptedQi2Payload } from "../src/protocol/qi2Crypto.js";
 
-test("Full HID read flow: handshake caches qi2Session, heartbeat preserves session timestamp, disconnect clears session", async () => {
+test("Full HID read flow: handshake caches qi2Session, heartbeat preserves session timestamp, disconnect sends 0x05->0x15 and clears session", async () => {
   const transport = new MockHidTransport({ modelId: 16 });
   const client = new HidClient(transport, { consoleLog: false });
   await client.open();
@@ -19,6 +20,7 @@ test("Full HID read flow: handshake caches qi2Session, heartbeat preserves sessi
   assert.equal(hello.modelConfig.model, "WPB1026S");
   assert.ok(client.qi2Session);
   const initialTs = client.qi2Session.timestamp;
+  assert.ok(client.lastHeartbeatAt > 0);
 
   const batt = await client.getBatteryInfo();
   assert.equal(batt.level, 86);
@@ -42,9 +44,110 @@ test("Full HID read flow: handshake caches qi2Session, heartbeat preserves sessi
   await client.sendHeartbeat();
   assert.equal(transport.state.lastHelloTimestamp, initialTs);
 
-  await client.disconnect();
+  const discRes = await client.disconnect();
+  assert.equal(discRes.success, true);
+  assert.equal(discRes.statusCode, 0);
+  assert.ok(transport.sentFrames.some((f) => f.command === CMD.DISCONNECT));
   assert.equal(transport.opened, false);
   assert.equal(client.qi2Session, null);
+});
+
+test("WPB1007ZX (modelId = 11) exempts broken firmware CRC-8 while non-11 models strictly reject corrupted CRC-8", async () => {
+  const t11 = new MockHidTransport({ modelId: 11, corruptResponseCrc: true });
+  const c11 = new HidClient(t11, { consoleLog: false });
+  await c11.open();
+  const h11 = await c11.handshake();
+  assert.equal(h11.modelId, 11);
+  assert.equal(h11.modelConfig.model, "WPB1007ZX");
+  assert.equal(c11.faultIgnoreCrc, true);
+
+  const b11 = await c11.getBatteryInfo();
+  assert.equal(b11.level, 86);
+  const disc11 = await c11.disconnect();
+  assert.equal(disc11.success, true);
+
+  const t10 = new MockHidTransport({ modelId: 10, corruptResponseCrc: true });
+  const c10 = new HidClient(t10, { consoleLog: false });
+  await c10.open();
+  await assert.rejects(() => c10.handshake(), /CRC-8 mismatch/);
+  await c10.close();
+});
+
+test("getBatteryId automatically retries transient per-cell 0x14 failures and supports 32/34-byte trailing payloads", async () => {
+  const transport = new MockHidTransport({
+    modelId: 16,
+    batteryIdFailRemaining: { 1: 2, 2: 5 },
+    batteryIdTrailingBytes: 4,
+  });
+  const client = new HidClient(transport, { consoleLog: false });
+  await client.open();
+  await client.handshake();
+
+  const cell1 = await client.getBatteryId(1, { retryDelayMs: 1 });
+  assert.equal(cell1.success, true);
+  assert.equal(cell1.trailingBytes, 4);
+  assert.ok(cell1.raw.startsWith("ATLN"));
+  assert.equal(transport.sentFrames.filter((f) => f.command === CMD.GET_BATTERY_ID && f.payload[0] === 1).length, 3);
+
+  await assert.rejects(() => client.getBatteryId(2, { retryDelayMs: 1 }), /status=1/);
+  assert.equal(transport.sentFrames.filter((f) => f.command === CMD.GET_BATTERY_ID && f.payload[0] === 2).length, 3);
+  await client.disconnect();
+});
+
+test("WebHidTransport.findAuthorizedForRecovery prefers already-opened Xiaomi device and avoids ambiguous unopened lists", async () => {
+  const origNav = globalThis.navigator;
+  try {
+    const devUnopened = { vendorId: 0x2717, productId: 0x5116, productName: "PB-A", opened: false };
+    const devOpened = { vendorId: 0x1a86, productId: 0xfe0c, productName: "PB-B", opened: true };
+    const devNonXiaomi = { vendorId: 0x1234, productId: 0x5678, productName: "Other", opened: true };
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        hid: {
+          requestDevice: async () => [],
+          getDevices: async () => [devNonXiaomi, devUnopened, devOpened],
+        },
+      },
+    });
+    const recoveredOpened = await WebHidTransport.findAuthorizedForRecovery();
+    assert.ok(recoveredOpened);
+    assert.equal(recoveredOpened.info.productName, "PB-B");
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        hid: {
+          requestDevice: async () => [],
+          getDevices: async () => [devUnopened],
+        },
+      },
+    });
+    const recoveredSingle = await WebHidTransport.findAuthorizedForRecovery();
+    assert.ok(recoveredSingle);
+    assert.equal(recoveredSingle.info.productName, "PB-A");
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        hid: {
+          requestDevice: async () => [],
+          getDevices: async () => [
+            { vendorId: 0x2717, productId: 0x5116, productName: "PB-1", opened: false },
+            { vendorId: 0x2717, productId: 0x5116, productName: "PB-2", opened: false },
+          ],
+        },
+      },
+    });
+    const ambiguous = await WebHidTransport.findAuthorizedForRecovery();
+    assert.equal(ambiguous, null);
+  } finally {
+    if (origNav === undefined) {
+      delete globalThis.navigator;
+    } else {
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNav });
+    }
+  }
 });
 
 test("Per-model protocol configuration: WPB0525S & WPB1026S reuse encrypted, WPB1025S keeps legacy + encrypted", () => {
@@ -67,6 +170,9 @@ test("Per-model protocol configuration: WPB0525S & WPB1026S reuse encrypted, WPB
   const m1025c = resolveModelConfig(12);
   assert.equal(m1025c.capabilities.qi2.mode, "experimental");
   assert.deepEqual(m1025c.capabilities.qi2.protocols, ["encrypted", "legacy"]);
+
+  assert.equal(resolveModelConfig(17).connection, "C1");
+  assert.equal(resolveModelConfig(18).connection, "C1");
 });
 
 test("Deterministic 0xE6 vectors verify WPB0525S, WPB1026S and WPB1025S share identical AES-128-CCM algorithm", async () => {

@@ -1,6 +1,9 @@
 export const FRAME_HEAD = 0xa5;
 export const MAX_HID_FRAME_SIZE = 64;
+export const MAX_HID_PAYLOAD_SIZE = 60;
 export const REPORT_ID = 0;
+
+export const CRC_EXEMPT_MODEL_IDS: readonly number[] = [11];
 
 export const HID_FILTERS: HIDDeviceFilter[] = [{ vendorId: 0x2717 }, { vendorId: 0x1a86 }];
 
@@ -24,6 +27,7 @@ export const RESP = {
   CELL_STATUS: 0x12,
   HISTORY: 0x13,
   BATTERY_ID: 0x14,
+  DISCONNECT: 0x15,
   SET_QI2_LEGACY: 0x16,
   QI2_STATUS: 0x17,
   CELL_TEMP_MODEL: 0x18,
@@ -36,11 +40,13 @@ export const TIMEOUT_MS = {
   COMMAND: 3500,
   BATTERY_ID: 1800,
   HISTORY: 2500,
+  DISCONNECT: 1200,
   QI2_LEGACY_WRITE: 5000,
   QI2_ENCRYPTED_WRITE: 6000,
   QI2_READBACK_INTERVAL: 700,
   QI2_READBACK_RETRIES: 6,
   HEARTBEAT_INTERVAL: 15000,
+  VISIBILITY_HEARTBEAT_STALE: 30000,
 } as const;
 
 export const FAULT_KEYS: Record<number, string> = {

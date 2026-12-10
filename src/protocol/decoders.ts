@@ -2,6 +2,7 @@ import type {
   BatteryIdInfo,
   BatteryInfo,
   CellStatus,
+  DisconnectResponse,
   HelloResponse,
   HistoryEntry,
   Qi2Status,
@@ -186,11 +187,40 @@ export function decodeHistoryBatch(payload: Uint8Array, historyMinTimestamp = 0)
 }
 
 export function decodeBatteryId(payload: Uint8Array): BatteryIdInfo {
-  if (!payload || payload.length < 2) return { index: 0, raw: "", parsed: null };
+  if (!payload || payload.length < 2) {
+    return { statusCode: -1, success: false, index: 0, raw: "", trailingBytes: 0, parsed: null };
+  }
   const hasStatusPrefix = payload.length >= 30;
-  const index = hasStatusPrefix ? payload[1] : payload[0];
-  const raw = decodeNullTerminatedAscii(payload.slice(hasStatusPrefix ? 2 : 1));
-  return { index, raw, parsed: parseBatteryIdString(raw) };
+  if (hasStatusPrefix) {
+    const statusCode = payload[0];
+    const index = payload[1];
+    const trailingBytes = payload.length === 32 || payload.length === 34 ? payload.length - 30 : Math.max(0, payload.length - 30);
+    const snWindow = payload.subarray(2, 30);
+    const raw = statusCode === 0 ? decodeNullTerminatedAscii(snWindow) : "";
+    return {
+      statusCode,
+      success: statusCode === 0,
+      index,
+      raw,
+      trailingBytes,
+      parsed: raw ? parseBatteryIdString(raw) : null,
+    };
+  }
+  const index = payload[0];
+  const raw = decodeNullTerminatedAscii(payload.subarray(1));
+  return {
+    statusCode: 0,
+    success: true,
+    index,
+    raw,
+    trailingBytes: 0,
+    parsed: raw ? parseBatteryIdString(raw) : null,
+  };
+}
+
+export function decodeDisconnectResponse(payload: Uint8Array): DisconnectResponse {
+  if (!payload || payload.length < 1) return { statusCode: -1, success: false };
+  return { statusCode: payload[0], success: payload[0] === 0 };
 }
 
 export function decodeTempModel(payload: Uint8Array): TempModelInfo {

@@ -3,13 +3,14 @@ import { CMD, FRAME_HEAD, RESP } from "../protocol/constants.js";
 import { calculateCrc8, parseFrame } from "../protocol/codec.js";
 import { buildEncryptedQi2Payload } from "../protocol/qi2Crypto.js";
 
-function makeResponseFrame(cmd: number, payload: Uint8Array): Uint8Array {
+function makeResponseFrame(cmd: number, payload: Uint8Array, corruptCrc = false): Uint8Array {
   const out = new Uint8Array(4 + payload.length);
   out[0] = FRAME_HEAD;
   out[1] = cmd;
   out[2] = payload.length;
   out.set(payload, 3);
-  out[3 + payload.length] = calculateCrc8(out.subarray(0, 3 + payload.length));
+  const crc = calculateCrc8(out.subarray(0, 3 + payload.length));
+  out[3 + payload.length] = corruptCrc ? crc ^ 0xff : crc;
   return out;
 }
 
@@ -45,6 +46,9 @@ export class MockHidTransport implements HidTransport {
   acceptEncryptedQi2: boolean;
   readbackDelayReads: number;
   fakeWriteSuccess: boolean;
+  corruptResponseCrc: boolean;
+  batteryIdFailRemaining: Record<number, number>;
+  batteryIdTrailingBytes: number;
   dropResponseCommands: Set<number>;
   responseDelayMs: number;
   onBeforeCommand: ((parsed: ParsedFrame, mock: MockHidTransport) => Promise<void> | void) | null;
@@ -73,6 +77,9 @@ export class MockHidTransport implements HidTransport {
     this.acceptEncryptedQi2 = config.acceptEncryptedQi2 ?? (this.modelId === 16 || this.modelId === 10);
     this.readbackDelayReads = config.readbackDelayReads ?? 0;
     this.fakeWriteSuccess = config.fakeWriteSuccess ?? false;
+    this.corruptResponseCrc = config.corruptResponseCrc ?? false;
+    this.batteryIdFailRemaining = { ...(config.batteryIdFailRemaining ?? {}) };
+    this.batteryIdTrailingBytes = config.batteryIdTrailingBytes ?? 0;
     this.dropResponseCommands = new Set(config.dropResponseCommands ?? []);
     this.responseDelayMs = config.responseDelayMs ?? 0;
     this.onBeforeCommand = config.onBeforeCommand ?? null;
@@ -100,7 +107,7 @@ export class MockHidTransport implements HidTransport {
     this.info = {
       productName: config.productName ?? "XiaomiPowerBank",
       vendorId: 0x2717,
-      productId: 0x1026,
+      productId: 0x5116,
     };
     this.reportListeners = new Set();
     this.disconnectListeners = new Set();
@@ -140,6 +147,10 @@ export class MockHidTransport implements HidTransport {
     else queueMicrotask(fire);
   }
 
+  private reply(cmd: number, payload: Uint8Array): void {
+    this.emit(makeResponseFrame(cmd, payload, this.corruptResponseCrc));
+  }
+
   async send(frame: Uint8Array): Promise<void> {
     if (!this.opened) throw new Error("Mock transport is closed");
     const parsed = parseFrame(frame);
@@ -155,7 +166,7 @@ export class MockHidTransport implements HidTransport {
           this.state.lastHelloTimestamp = new DataView(parsed.payload.buffer, parsed.payload.byteOffset).getUint32(0, true);
         }
         if (this.echoOnHello) {
-          this.emit(makeResponseFrame(RESP.ECHO, parsed.payload));
+          this.reply(RESP.ECHO, parsed.payload);
           return;
         }
         const payload = new Uint8Array(this.helloPayloadLength);
@@ -164,7 +175,7 @@ export class MockHidTransport implements HidTransport {
         payload[1] = (this.modelId >> 8) & 0xff;
         payload.set(this.snBytes.slice(0, snAreaLen), 2);
         payload[payload.length - 1] = this.state.chargeState;
-        this.emit(makeResponseFrame(RESP.HELLO, payload));
+        this.reply(RESP.HELLO, payload);
         return;
       }
 
@@ -189,7 +200,7 @@ export class MockHidTransport implements HidTransport {
         const cur = this.state.current < 0 ? 0x10000 + this.state.current : this.state.current;
         p[16] = cur & 0xff;
         p[17] = (cur >> 8) & 0xff;
-        this.emit(makeResponseFrame(RESP.BATTERY_INFO, p));
+        this.reply(RESP.BATTERY_INFO, p);
         return;
       }
 
@@ -203,19 +214,31 @@ export class MockHidTransport implements HidTransport {
         p[6] = 30;
         dv.setInt16(7, 3852, true);
         dv.setInt16(9, 595, true);
-        this.emit(makeResponseFrame(RESP.CELL_STATUS, p));
+        this.reply(RESP.CELL_STATUS, p);
         return;
       }
 
       case CMD.GET_BATTERY_ID: {
         const cellIdx = parsed.payload[0] || 1;
+        const failLeft = this.batteryIdFailRemaining[cellIdx] ?? 0;
+        if (failLeft > 0) {
+          this.batteryIdFailRemaining[cellIdx] = failLeft - 1;
+          const failPayload = new Uint8Array(30 + this.batteryIdTrailingBytes);
+          failPayload[0] = 1;
+          failPayload[1] = cellIdx;
+          this.reply(RESP.BATTERY_ID, failPayload);
+          return;
+        }
         const idStr = cellIdx === 1 ? "ATLNDAG3F-1D9A26A0123" : "LWN2AFG3F-1MFH26B0456";
         const bytes = new TextEncoder().encode(idStr);
-        const p = new Uint8Array(30);
+        const p = new Uint8Array(30 + this.batteryIdTrailingBytes);
         p[0] = 0;
         p[1] = cellIdx;
         p.set(bytes.slice(0, 28), 2);
-        this.emit(makeResponseFrame(RESP.BATTERY_ID, p));
+        if (this.batteryIdTrailingBytes > 0) {
+          p.fill(0x5a, 30);
+        }
+        this.reply(RESP.BATTERY_ID, p);
         return;
       }
 
@@ -227,7 +250,7 @@ export class MockHidTransport implements HidTransport {
         dv.setInt16(1, 60, true);
         dv.setInt16(3, -20, true);
         p.set(modelBytes, 5);
-        this.emit(makeResponseFrame(RESP.CELL_TEMP_MODEL, p));
+        this.reply(RESP.CELL_TEMP_MODEL, p);
         return;
       }
 
@@ -243,7 +266,7 @@ export class MockHidTransport implements HidTransport {
         p[13] = 2;
         p[14] = 0 | 1;
         dv.setUint16(15, 4450, true);
-        this.emit(makeResponseFrame(RESP.HISTORY, p));
+        this.reply(RESP.HISTORY, p);
         return;
       }
 
@@ -255,23 +278,23 @@ export class MockHidTransport implements HidTransport {
             this.state.pendingQi2Enabled = null;
           }
         }
-        this.emit(makeResponseFrame(RESP.QI2_STATUS, new Uint8Array([0, this.state.qi2Enabled ? 1 : 0])));
+        this.reply(RESP.QI2_STATUS, new Uint8Array([0, this.state.qi2Enabled ? 1 : 0]));
         return;
       }
 
       case CMD.SET_QI2_LEGACY: {
         if (!this.acceptLegacyQi2) {
-          this.emit(makeResponseFrame(RESP.SET_QI2_LEGACY, new Uint8Array([1])));
+          this.reply(RESP.SET_QI2_LEGACY, new Uint8Array([1]));
           return;
         }
         this.scheduleQi2State(parsed.payload[0] === 1);
-        this.emit(makeResponseFrame(RESP.SET_QI2_LEGACY, new Uint8Array([0])));
+        this.reply(RESP.SET_QI2_LEGACY, new Uint8Array([0]));
         return;
       }
 
       case CMD.SET_QI2_ENCRYPTED: {
         if (!this.acceptEncryptedQi2) {
-          this.emit(makeResponseFrame(RESP.SET_QI2_ENCRYPTED, new Uint8Array([1])));
+          this.reply(RESP.SET_QI2_ENCRYPTED, new Uint8Array([1]));
           return;
         }
         const expectedOn = await buildEncryptedQi2Payload({
@@ -291,16 +314,18 @@ export class MockHidTransport implements HidTransport {
         const matchOn = parsed.payload.length === 9 && parsed.payload.every((b, i) => b === expectedOn[i]);
         const matchOff = parsed.payload.length === 9 && parsed.payload.every((b, i) => b === expectedOff[i]);
         if (!matchOn && !matchOff) {
-          this.emit(makeResponseFrame(RESP.SET_QI2_ENCRYPTED, new Uint8Array([2])));
+          this.reply(RESP.SET_QI2_ENCRYPTED, new Uint8Array([2]));
           return;
         }
         this.scheduleQi2State(matchOn);
-        this.emit(makeResponseFrame(RESP.SET_QI2_ENCRYPTED, new Uint8Array([0])));
+        this.reply(RESP.SET_QI2_ENCRYPTED, new Uint8Array([0]));
         return;
       }
 
-      case CMD.DISCONNECT:
+      case CMD.DISCONNECT: {
+        this.reply(RESP.DISCONNECT, new Uint8Array([0]));
         return;
+      }
     }
   }
 

@@ -2,6 +2,7 @@ import type {
   BatteryIdInfo,
   BatteryInfo,
   CellStatus,
+  DisconnectResponse,
   HandshakeResult,
   HidLogDirection,
   HidLogEntry,
@@ -14,11 +15,12 @@ import type {
   TempModelInfo,
 } from "../types/domain.js";
 import type { Qi2ExecuteOptions } from "../protocol/qi2Strategies.js";
-import { CMD, RESP, TIMEOUT_MS } from "../protocol/constants.js";
+import { CMD, CRC_EXEMPT_MODEL_IDS, RESP, TIMEOUT_MS } from "../protocol/constants.js";
 import {
   decodeBatteryId,
   decodeBatteryInfo,
   decodeCellStatus,
+  decodeDisconnectResponse,
   decodeHelloResponse,
   decodeHistoryBatch,
   decodeQi2Status,
@@ -34,6 +36,12 @@ import {
 } from "../protocol/codec.js";
 import { QI2_STRATEGIES } from "../protocol/qi2Strategies.js";
 
+type TaggedPayload = Uint8Array & { __command?: number; __crcValid?: boolean };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function decodeFrameForConsole(cmd: number, payload: Uint8Array): unknown {
   try {
     if (cmd === RESP.HELLO) {
@@ -44,6 +52,7 @@ function decodeFrameForConsole(cmd: number, payload: Uint8Array): unknown {
     if (cmd === RESP.CELL_STATUS) return decodeCellStatus(payload);
     if (cmd === RESP.HISTORY) return decodeHistoryBatch(payload, 0);
     if (cmd === RESP.BATTERY_ID) return decodeBatteryId(payload);
+    if (cmd === RESP.DISCONNECT) return decodeDisconnectResponse(payload);
     if (cmd === RESP.CELL_TEMP_MODEL) return decodeTempModel(payload);
     if (cmd === RESP.QI2_STATUS) return decodeQi2Status(payload);
     if (cmd === RESP.SET_QI2_LEGACY || cmd === RESP.SET_QI2_ENCRYPTED) return decodeQi2WriteResponse(payload);
@@ -54,12 +63,18 @@ function decodeFrameForConsole(cmd: number, payload: Uint8Array): unknown {
 export interface HidClientCallbacks {
   onLog?: (entry: HidLogEntry) => void;
   onDisconnect?: () => void;
+  onHeartbeatLost?: (error: Error) => void;
   consoleLog?: boolean;
+}
+
+export interface BatteryIdQueryOptions {
+  maxRetries?: number;
+  retryDelayMs?: number;
 }
 
 interface PendingEntry {
   expectedList: number[];
-  resolve: (payload: Uint8Array & { __command?: number }) => void;
+  resolve: (payload: TaggedPayload) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -72,6 +87,8 @@ export class HidClient {
   pending: Map<number, PendingEntry>;
   inputBuffer: Uint8Array;
   opened: boolean;
+  faultIgnoreCrc: boolean;
+  lastHeartbeatAt: number;
   sessionVersion: number;
   commandQueue: Promise<unknown>;
   detachReport: (() => void) | null;
@@ -86,6 +103,8 @@ export class HidClient {
     this.pending = new Map();
     this.inputBuffer = new Uint8Array(0);
     this.opened = false;
+    this.faultIgnoreCrc = true;
+    this.lastHeartbeatAt = 0;
     this.sessionVersion = 0;
     this.commandQueue = Promise.resolve();
     this.detachReport = null;
@@ -93,8 +112,14 @@ export class HidClient {
     this.qi2Session = null;
   }
 
+  setFaultIgnoreCrc(ignore: boolean): void {
+    this.faultIgnoreCrc = ignore;
+  }
+
   async open(): Promise<void> {
     this.qi2Session = null;
+    this.faultIgnoreCrc = true;
+    this.lastHeartbeatAt = 0;
     await this.transport.open();
     this.opened = true;
     this.detachReport = this.transport.onInputReport((data) => this.handleInputReport(data));
@@ -106,6 +131,8 @@ export class HidClient {
     this.sessionVersion += 1;
     this.opened = false;
     this.qi2Session = null;
+    this.faultIgnoreCrc = true;
+    this.lastHeartbeatAt = 0;
     this.rejectAll(new Error("Session closed"));
     this.detachReport?.();
     this.detachDisconnect?.();
@@ -115,15 +142,17 @@ export class HidClient {
     await this.transport.close();
   }
 
-  async disconnect(): Promise<void> {
-    if (!this.opened) return;
+  async disconnect(): Promise<DisconnectResponse | null> {
+    if (!this.opened) return null;
+    let ack: DisconnectResponse | null = null;
     try {
-      const frame = buildCommandFrame(CMD.DISCONNECT);
-      this.emitLog("TX", "Disconnect", frame);
-      await this.transport.send(frame);
+      const payload = await this.request(CMD.DISCONNECT, RESP.DISCONNECT, TIMEOUT_MS.DISCONNECT);
+      ack = decodeDisconnectResponse(payload);
     } catch {
+      ack = null;
     }
     await this.close();
+    return ack;
   }
 
   async handshake(): Promise<HandshakeResult> {
@@ -132,7 +161,12 @@ export class HidClient {
       this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Hello"),
     );
     if (payload.__command === RESP.ECHO) {
+      if (payload.__crcValid === false) {
+        throw new Error("CRC-8 mismatch on 0xFE");
+      }
+      this.setFaultIgnoreCrc(false);
       this.qi2Session = null;
+      this.lastHeartbeatAt = Date.now();
       return {
         isEcho: true,
         timestamp,
@@ -144,12 +178,19 @@ export class HidClient {
       };
     }
     const decoded = decodeHelloResponse(payload);
+    const exemptCrc = CRC_EXEMPT_MODEL_IDS.includes(decoded.modelId);
+    this.setFaultIgnoreCrc(exemptCrc);
+    if (!exemptCrc && payload.__crcValid === false) {
+      this.qi2Session = null;
+      throw new Error("CRC-8 mismatch on 0x10");
+    }
     this.qi2Session = {
       timestamp,
       snBytes: decoded.snBytes,
       modelId: decoded.modelId,
       chargeState: decoded.chargeState,
     };
+    this.lastHeartbeatAt = Date.now();
     return { isEcho: false, timestamp, ...decoded };
   }
 
@@ -163,9 +204,12 @@ export class HidClient {
       await this.enqueue(() =>
         this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Heartbeat"),
       );
+      this.lastHeartbeatAt = Date.now();
     } catch (error) {
-      this.emitLog("ERROR", "Heartbeat failed", null, { message: error instanceof Error ? error.message : String(error) });
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.emitLog("ERROR", "Heartbeat failed", null, { message: err.message });
       if (version === this.sessionVersion) {
+        this.callbacks.onHeartbeatLost?.(err);
         this.handleUnexpectedDisconnect();
       }
     }
@@ -187,14 +231,36 @@ export class HidClient {
     return decodeCellStatus(payload);
   }
 
-  async getBatteryId(cellIndex: number): Promise<BatteryIdInfo> {
-    const payload = await this.request(
-      CMD.GET_BATTERY_ID,
-      RESP.BATTERY_ID,
-      TIMEOUT_MS.BATTERY_ID,
-      new Uint8Array([cellIndex]),
-    );
-    return decodeBatteryId(payload);
+  async getBatteryId(cellIndex: number, options: BatteryIdQueryOptions = {}): Promise<BatteryIdInfo> {
+    const maxRetries = Math.max(1, options.maxRetries ?? 3);
+    const retryDelayMs = Math.max(0, options.retryDelayMs ?? 80);
+    let lastError: Error | null = null;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+      if (!this.opened) {
+        throw new Error("Device is not connected");
+      }
+      try {
+        const payload = await this.request(
+          CMD.GET_BATTERY_ID,
+          RESP.BATTERY_ID,
+          TIMEOUT_MS.BATTERY_ID,
+          new Uint8Array([cellIndex & 0xff]),
+        );
+        const decoded = decodeBatteryId(payload);
+        if (decoded.success && decoded.raw) {
+          return decoded;
+        }
+        lastError = new Error(`Cell #${cellIndex} SN reply invalid (status=${decoded.statusCode})`);
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
+      if (attempt < maxRetries && this.opened && retryDelayMs > 0) {
+        await sleep(retryDelayMs);
+      }
+    }
+
+    throw lastError || new Error(`Failed to read cell #${cellIndex} SN`);
   }
 
   async getTempModel(): Promise<TempModelInfo> {
@@ -263,20 +329,20 @@ export class HidClient {
     return next;
   }
 
-  request(command: number, expectedResp: number | number[], timeoutMs: number, payload: Uint8Array = new Uint8Array(0)): Promise<Uint8Array & { __command?: number }> {
+  request(command: number, expectedResp: number | number[], timeoutMs: number, payload: Uint8Array = new Uint8Array(0)): Promise<TaggedPayload> {
     const frame = buildCommandFrame(command, payload);
     return this.enqueue(() => this.requestRawUnlocked(command, expectedResp, timeoutMs, frame));
   }
 
-  requestUnlocked(command: number, expectedResp: number | number[], timeoutMs: number, payload: Uint8Array = new Uint8Array(0)): Promise<Uint8Array & { __command?: number }> {
+  requestUnlocked(command: number, expectedResp: number | number[], timeoutMs: number, payload: Uint8Array = new Uint8Array(0)): Promise<TaggedPayload> {
     return this.requestRawUnlocked(command, expectedResp, timeoutMs, buildCommandFrame(command, payload));
   }
 
-  async requestRawUnlocked(command: number, expectedResp: number | number[], timeoutMs: number, frame: Uint8Array, label?: string): Promise<Uint8Array & { __command?: number }> {
+  async requestRawUnlocked(command: number, expectedResp: number | number[], timeoutMs: number, frame: Uint8Array, label?: string): Promise<TaggedPayload> {
     if (!this.opened) throw new Error("Device is not connected");
     const expectedList = Array.isArray(expectedResp) ? expectedResp : [expectedResp];
 
-    const responsePromise = new Promise<Uint8Array & { __command?: number }>((resolve, reject) => {
+    const responsePromise = new Promise<TaggedPayload>((resolve, reject) => {
       const timer = setTimeout(() => {
         for (const key of expectedList) this.pending.delete(key);
         reject(new Error(`HID command 0x${command.toString(16).toUpperCase()} timed out after ${timeoutMs}ms`));
@@ -311,8 +377,16 @@ export class HidClient {
     const merged = new Uint8Array(this.inputBuffer.length + chunk.length);
     merged.set(this.inputBuffer);
     merged.set(chunk, this.inputBuffer.length);
-    const { frames, remaining } = extractFrames(merged);
+    const { frames, frameErrors, remaining } = extractFrames(merged, {
+      ignoreCrc: this.faultIgnoreCrc,
+    });
     this.inputBuffer = remaining.length > 1024 ? new Uint8Array(0) : remaining;
+
+    for (const err of frameErrors) {
+      this.emitLog("WARN", `Frame discarded (${err.errorCode})`, err.rawFrame, {
+        errorCode: err.errorCode,
+      });
+    }
 
     for (const frame of frames) {
       this.emitLog(
@@ -323,6 +397,7 @@ export class HidClient {
           cmd: `0x${frame.command.toString(16).toUpperCase().padStart(2, "0")}`,
           len: frame.length,
           crcOk: frame.crcValid,
+          crcIgnored: !frame.crcValid && this.faultIgnoreCrc,
           decoded: decodeFrameForConsole(frame.command, frame.payload),
         },
       );
@@ -332,11 +407,12 @@ export class HidClient {
       clearTimeout(waiter.timer);
       for (const key of waiter.expectedList) this.pending.delete(key);
 
-      if (!frame.crcValid) {
+      if (!frame.crcValid && !this.faultIgnoreCrc) {
         waiter.reject(new Error(`CRC-8 mismatch on 0x${frame.command.toString(16).toUpperCase()}`));
       } else {
-        const result = frame.payload as Uint8Array & { __command?: number };
+        const result = frame.payload as TaggedPayload;
         result.__command = frame.command;
+        result.__crcValid = frame.crcValid;
         waiter.resolve(result);
       }
     }
@@ -346,6 +422,7 @@ export class HidClient {
     if (!this.opened) return;
     this.opened = false;
     this.qi2Session = null;
+    this.faultIgnoreCrc = true;
     this.sessionVersion += 1;
     this.rejectAll(new Error("Device disconnected"));
     this.callbacks.onDisconnect?.();

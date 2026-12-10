@@ -1,9 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateCrc8 } from "../src/protocol/codec.js";
-import { buildCommandFrame, buildHelloFrame, extractFrames, parseFrame } from "../src/protocol/codec.js";
-import { decodeBatteryInfo, decodeHelloResponse, decodeHistoryBatch } from "../src/protocol/decoders.js";
-import { parseBatteryIdString } from "../src/protocol/cellIdentity.js";
+import { buildCommandFrame, buildHelloFrame, calculateCrc8, extractFrames, parseFrame } from "../src/protocol/codec.js";
+import {
+  decodeBatteryId,
+  decodeBatteryInfo,
+  decodeDisconnectResponse,
+  decodeHelloResponse,
+  decodeHistoryBatch,
+} from "../src/protocol/decoders.js";
+import {
+  parseBatteryIdString,
+  resolvePrimaryCellModel,
+  shouldQueryTempModel,
+  usesMiCodeForCellModel,
+} from "../src/protocol/cellIdentity.js";
 import { CMD } from "../src/protocol/constants.js";
 
 test("Hello frame layout and CRC-8", () => {
@@ -31,6 +41,32 @@ test("extractFrames handles concatenated and partial packets", () => {
   assert.equal(frames[0].crcValid, true);
   assert.equal(frames[1].crcValid, true);
   assert.deepEqual(remaining, partial);
+});
+
+test("extractFrames performs 1-byte sliding-window resync on payloadLength > 60 and CRC failure", () => {
+  const valid = buildCommandFrame(0x17, new Uint8Array([0, 1])).subarray(0, 6);
+
+  const oversizedPrefix = new Uint8Array([0xa5, 0x11, 0x64]);
+  const bufOversized = new Uint8Array(oversizedPrefix.length + valid.length);
+  bufOversized.set(oversizedPrefix, 0);
+  bufOversized.set(valid, oversizedPrefix.length);
+
+  const r1 = extractFrames(bufOversized);
+  assert.equal(r1.frames.length, 1);
+  assert.equal(r1.frames[0].command, 0x17);
+  assert.deepEqual(r1.frames[0].payload, new Uint8Array([0, 1]));
+  assert.ok(r1.frameErrors.some((e) => e.errorCode === "payload-too-large"));
+
+  const strayA5Prefix = new Uint8Array([0xa5, 0x17, 0x01]);
+  const bufBadCrc = new Uint8Array(strayA5Prefix.length + valid.length);
+  bufBadCrc.set(strayA5Prefix, 0);
+  bufBadCrc.set(valid, strayA5Prefix.length);
+
+  const r2 = extractFrames(bufBadCrc, { ignoreCrc: false });
+  assert.equal(r2.frames.length, 1);
+  assert.equal(r2.frames[0].command, 0x17);
+  assert.equal(r2.frames[0].crcValid, true);
+  assert.ok(r2.frameErrors.some((e) => e.errorCode === "crc-mismatch"));
 });
 
 test("decodeHelloResponse handles 27-byte WPB0525S payload (24B SN & null-padded SN)", () => {
@@ -110,10 +146,65 @@ test("decodeHistoryBatch decodes official 1+8*N layout with UTC+8 correction & u
   assert.equal(all[0].formattedValue, "4.45 V");
 });
 
-test("parseBatteryIdString resolves ATL / Lishen / Liwinon manufacturer & cell model", () => {
-  const parsed = parseBatteryIdString("ATLNHJQ3F-1HJQ0001");
+test("decodeBatteryId tolerates 30/32/34-byte payloads and parseBatteryIdString handles -R- repurposing, checksum, and customCode", () => {
+  const codeRepurpose = "ATLNCDF3M-R-9HJQABC1234";
+
+  for (const extra of [0, 2, 4]) {
+    const p = new Uint8Array(30 + extra);
+    p[0] = 0;
+    p[1] = 2;
+    p.set(new TextEncoder().encode(codeRepurpose), 2);
+    if (extra > 0) p.fill(0xee, 30);
+
+    const decoded = decodeBatteryId(p);
+    assert.equal(decoded.success, true);
+    assert.equal(decoded.statusCode, 0);
+    assert.equal(decoded.index, 2);
+    assert.equal(decoded.trailingBytes, extra);
+    assert.equal(decoded.raw, codeRepurpose);
+    assert.equal(decoded.parsed.fixed.productionDate, "2025-03-21");
+    assert.equal(decoded.parsed.repurposing, true);
+    assert.equal(decoded.parsed.checksum, "9");
+    assert.equal(decoded.parsed.miCode, "HJQ");
+    assert.equal(decoded.parsed.miCodeInfo.cellModel, "436678N");
+    assert.equal(decoded.parsed.customCode, "ABC1234");
+  }
+
+  const failedPayload = new Uint8Array(30);
+  failedPayload[0] = 1;
+  failedPayload[1] = 1;
+  failedPayload.set(new TextEncoder().encode(codeRepurpose), 2);
+  const failedDecoded = decodeBatteryId(failedPayload);
+  assert.equal(failedDecoded.success, false);
+  assert.equal(failedDecoded.raw, "");
+  assert.equal(failedDecoded.parsed, null);
+});
+
+test("0x18 modelId > 15 primary cell model switching and 0x15 disconnect acknowledgement decoding", () => {
+  const parsed = parseBatteryIdString("ATLNCDF3M-1HJQ0000001");
   assert.equal(parsed.fixed.enterpriseCode, "ATLN");
   assert.equal(parsed.fixed.assemblyFactory, "宁德新能源科技有限公司");
+  assert.equal(parsed.repurposing, false);
+  assert.equal(parsed.checksum, "1");
+  assert.equal(parsed.miCode, "HJQ");
+  assert.equal(parsed.customCode, "0000001");
   assert.equal(parsed.miCodeInfo.cellModel, "436678N");
   assert.equal(calculateCrc8(new Uint8Array([0xa5, 0x07, 0x00])), 0xe3);
+
+  assert.equal(usesMiCodeForCellModel(10), true);
+  assert.equal(usesMiCodeForCellModel(15), true);
+  assert.equal(usesMiCodeForCellModel(16), false);
+  assert.equal(shouldQueryTempModel(10, false), false);
+  assert.equal(shouldQueryTempModel(16, false), true);
+  assert.equal(shouldQueryTempModel(22, false), true);
+
+  const tempModel = { statusCode: 0, success: true, lowTemp: -20, highTemp: 60, batteryModel: "NEWCELL99X" };
+  assert.equal(resolvePrimaryCellModel(10, parsed, tempModel), "436678N");
+  assert.equal(resolvePrimaryCellModel(16, parsed, tempModel), "NEWCELL99X");
+  assert.equal(resolvePrimaryCellModel(22, null, tempModel), "NEWCELL99X");
+  assert.equal(resolvePrimaryCellModel(16, parsed, null), "436678N");
+
+  const discOk = decodeDisconnectResponse(new Uint8Array([0]));
+  assert.equal(discOk.success, true);
+  assert.equal(discOk.statusCode, 0);
 });

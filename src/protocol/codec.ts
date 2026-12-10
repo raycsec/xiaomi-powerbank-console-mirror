@@ -1,5 +1,5 @@
 import type { ParsedFrame } from "../types/domain.js";
-import { CMD, FRAME_HEAD, MAX_HID_FRAME_SIZE } from "./constants.js";
+import { CMD, FRAME_HEAD, MAX_HID_FRAME_SIZE, MAX_HID_PAYLOAD_SIZE } from "./constants.js";
 
 const HELLO_MAGIC = new TextEncoder().encode("xiaomi-pb");
 const BEIJING_OFFSET_SECONDS = 8 * 60 * 60;
@@ -62,6 +62,7 @@ export function buildHelloFrame(
 export function parseFrame(rawBytes: Uint8Array): ParsedFrame | null {
   if (rawBytes.length < 4 || rawBytes[0] !== FRAME_HEAD) return null;
   const payloadLength = rawBytes[2];
+  if (payloadLength > MAX_HID_PAYLOAD_SIZE) return null;
   const totalLength = 4 + payloadLength;
   if (rawBytes.length < totalLength) return null;
   const payload = rawBytes.slice(3, 3 + payloadLength);
@@ -79,20 +80,57 @@ export function parseFrame(rawBytes: Uint8Array): ParsedFrame | null {
   };
 }
 
-export function extractFrames(buffer: Uint8Array): { frames: ParsedFrame[]; remaining: Uint8Array } {
+export interface FrameDecodeError {
+  errorCode: "payload-too-large" | "crc-mismatch";
+  rawFrame: Uint8Array;
+}
+
+export interface ExtractFramesOptions {
+  ignoreCrc?: boolean;
+}
+
+export function extractFrames(
+  buffer: Uint8Array,
+  options: ExtractFramesOptions = {},
+): { frames: ParsedFrame[]; frameErrors: FrameDecodeError[]; remaining: Uint8Array } {
   const frames: ParsedFrame[] = [];
+  const frameErrors: FrameDecodeError[] = [];
+  const ignoreCrc = Boolean(options.ignoreCrc);
   let offset = 0;
+
   while (offset < buffer.length) {
     if (buffer[offset] !== FRAME_HEAD) {
       offset += 1;
       continue;
     }
     if (buffer.length - offset < 3) break;
-    const totalLength = 4 + buffer[offset + 2];
+    const payloadLength = buffer[offset + 2];
+    if (payloadLength > MAX_HID_PAYLOAD_SIZE) {
+      frameErrors.push({
+        errorCode: "payload-too-large",
+        rawFrame: buffer.slice(offset, Math.min(buffer.length, offset + 4)),
+      });
+      offset += 1;
+      continue;
+    }
+    const totalLength = 4 + payloadLength;
     if (buffer.length - offset < totalLength) break;
     const parsed = parseFrame(buffer.subarray(offset, offset + totalLength));
-    if (parsed) frames.push(parsed);
+    if (!parsed) {
+      offset += 1;
+      continue;
+    }
+    if (!parsed.crcValid && !ignoreCrc) {
+      frameErrors.push({
+        errorCode: "crc-mismatch",
+        rawFrame: parsed.raw,
+      });
+      offset += 1;
+      continue;
+    }
+    frames.push(parsed);
     offset += totalLength;
   }
-  return { frames, remaining: buffer.slice(offset) };
+
+  return { frames, frameErrors, remaining: buffer.slice(offset) };
 }

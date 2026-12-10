@@ -99,9 +99,17 @@ export interface CellStatus {
 }
 
 export interface BatteryIdInfo {
+  statusCode: number;
+  success: boolean;
   index: number;
   raw: string;
+  trailingBytes: number;
   parsed: ParsedBatteryId | null;
+}
+
+export interface DisconnectResponse {
+  statusCode: number;
+  success: boolean;
 }
 
 export interface TempModelInfo {
@@ -183,6 +191,11 @@ export interface HidTransport {
   send(frame: Uint8Array): Promise<void>;
   onInputReport(handler: (data: Uint8Array) => void): () => void;
   onDisconnect(handler: () => void): () => void;
+}
+
+export interface SessionAlert {
+  titleKey: string;
+  bodyKey: string;
 }
 
 export type LocaleCode = "zh-CN" | "zh-rCN" | "en";

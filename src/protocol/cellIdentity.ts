@@ -133,8 +133,11 @@ export interface ParsedBatteryId {
     batteryType: string;
     productionDate: string;
   };
+  repurposing: boolean;
   ladderCode: string;
+  checksum: string;
   miCode: string;
+  customCode: string;
   compositeKey: string;
   miCodeInfo: {
     project: string;
@@ -143,20 +146,57 @@ export interface ParsedBatteryId {
   };
 }
 
+export function usesMiCodeForCellModel(modelId: number | null | undefined): boolean {
+  return typeof modelId === "number" && modelId >= 1 && modelId <= 15;
+}
+
+export function shouldQueryTempModel(
+  modelId: number | null | undefined,
+  supportsFlag = false,
+): boolean {
+  return (typeof modelId === "number" && modelId > 15) || Boolean(supportsFlag);
+}
+
+export function resolvePrimaryCellModel(
+  modelId: number | null | undefined,
+  parsed: ParsedBatteryId | null | undefined,
+  tempModel: { success?: boolean; batteryModel?: string } | null | undefined,
+): string {
+  const fromMiCode =
+    parsed?.miCodeInfo?.cellModel && parsed.miCodeInfo.cellModel !== "--"
+      ? parsed.miCodeInfo.cellModel
+      : "";
+  const fromTempCmd =
+    tempModel?.success && tempModel.batteryModel ? tempModel.batteryModel.trim() : "";
+  if (usesMiCodeForCellModel(modelId)) {
+    return fromMiCode || fromTempCmd || "--";
+  }
+  return fromTempCmd || fromMiCode || "--";
+}
+
 export function parseBatteryIdString(rawId: string): ParsedBatteryId | null {
   if (!rawId || typeof rawId !== "string") return null;
   const cleaned = rawId.replace(/\s+/g, "");
   if (cleaned.length < 9) return null;
 
   const fixedPart = cleaned.slice(0, 9);
-  let rest = cleaned.slice(9);
+  const tailRaw = cleaned.slice(9);
+  let repurposing = false;
   let ladderCode = "";
-  if (rest.startsWith("-R-")) {
+  let body = tailRaw;
+
+  if (tailRaw.startsWith("-R-")) {
+    repurposing = true;
     ladderCode = "-R";
-    rest = rest.slice(3);
-  } else if (rest.startsWith("R-")) {
+    body = tailRaw.slice(3);
+  } else if (tailRaw.startsWith("R-")) {
+    repurposing = true;
     ladderCode = "-R";
-    rest = rest.slice(2);
+    body = tailRaw.slice(2);
+  } else if (tailRaw.startsWith("-")) {
+    body = tailRaw.slice(1);
+  } else if (tailRaw.length > 0) {
+    body = tailRaw.slice(1);
   }
 
   const enterpriseCode = fixedPart.slice(0, 4);
@@ -170,7 +210,9 @@ export function parseBatteryIdString(rawId: string): ParsedBatteryId | null {
       ? `${2025 + yIdx}-${String(mIdx + 1).padStart(2, "0")}-${String(dIdx + 1).padStart(2, "0")}`
       : "--";
 
-  const miCode = rest.length >= 5 ? rest.slice(2, 5) : "";
+  const checksum = body.length >= 1 ? body[0] : "";
+  const miCode = body.length >= 4 ? body.slice(1, 4) : "";
+  const customCode = body.length > 4 ? body.slice(4) : "";
   const entry = MI_CODE_TABLE[miCode] || null;
   const miCodeInfo = entry
     ? { project: entry.projects.join("/"), supplier: entry.supplier, cellModel: entry.cellModel }
@@ -180,14 +222,17 @@ export function parseBatteryIdString(rawId: string): ParsedBatteryId | null {
     raw: rawId,
     fixed: {
       enterpriseCode,
-      assemblyFactory: ENTERPRISE_NAMES_ZH[enterpriseCode] || "--",
-      assemblyFactoryEn: ENTERPRISE_NAMES_EN[enterpriseCode] || "--",
+      assemblyFactory: ENTERPRISE_NAMES_ZH[enterpriseCode] || enterpriseCode || "--",
+      assemblyFactoryEn: ENTERPRISE_NAMES_EN[enterpriseCode] || enterpriseCode || "--",
       productType: PRODUCT_TYPE_MAP[productTypeCode] || "--",
       batteryType: BATTERY_CHEMISTRY_MAP[chemistryCode] || "--",
       productionDate,
     },
+    repurposing,
     ladderCode: ladderCode || "--",
+    checksum,
     miCode,
+    customCode,
     compositeKey: `${enterpriseCode}${miCode}`,
     miCodeInfo,
   };

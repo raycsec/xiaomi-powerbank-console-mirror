@@ -19,13 +19,48 @@ An unofficial mirror of the Xiaomi Power Bank WebHID console providing Qi2.2 wir
 - **Web HID Pause-Charge Mode**:
   - Enabled by default to pause background polling and periodic heartbeats after initial device snapshot, keeping the USB HID bus idle while monitoring USB power state (`0x10` / `0x11` `chargeState`).
   - Recommends a USB-A to USB-C data cable to avoid USB-C DRP reverse power delivery during configuration.
+- **HID Protocol & Session Resilience**:
+  - Automatic session recovery for authorized opened WebHID devices on page entry and visibility-based foreground heartbeat keepalive (>30s stale threshold when background polling is active).
+  - Disconnect confirmation dialog awaiting firmware `0x05 -> 0x15` USB exit acknowledgement before closing the handle.
+  - Firmware CRC-8 defect exemption for `WPB1007ZX` (`modelId = 11`) and 1-byte sliding-window frame resynchronization for oversized (`payloadLength > 60`) or corrupted frames.
+- **Live Battery & Cell Diagnostics**:
+  - Real-time state-of-charge, battery health, cycle count, and per-cell voltage/temperature telemetry across all 24 Xiaomi WebHID power bank configurations.
+  - Per-cell automatic retry on `0x04 -> 0x14` GB cell identity reads, 30 / 32 / 34-byte trailing-bytes compatibility, and `-R-` repurposing flag, checksum, and custom segment decoding.
+  - Automatic `0x08 -> 0x18` cell model and temperature protection threshold (`LTT` / `HTT`) query for `modelId > 15` devices with dynamic primary cell-model source selection.
+  - Auto-refreshing borderless scrollable protection event history without pagination.
 - **Standalone Verification & Compatibility Tools**:
   - `/0525s-test`: One-shot enable, disable, status check, and local JSON diagnostic export driven by hot-updatable `public/0525s-test-pack.js`.
   - `/supportqi2`: Supported model matrix and dual-protocol compatibility polling tool.
-- **Live Battery & Cell Diagnostics**:
-  - Real-time state-of-charge, battery health, cycle count, per-cell voltages and temperatures, GB cell manufacturer/model decoding, and historical protection event decoding.
 - **Zero Device Telemetry**:
   - All USB HID communication runs locally inside the browser via WebHID. No device serial numbers, battery metrics, or communication logs are uploaded.
+
+## Qi2.2 Supported Models
+
+| Model | Product Name | Firmware Model ID | USB-C Port | Status | Protocol & Notes |
+| --- | --- | --- | --- | --- | --- |
+| `WPB0525S` | Xiaomi UltraThin Magnetic Power Bank 5000 25W | `10` | `C1` | Supported | Session-encrypted (`0xE6`); first-time activation requires a USB-A to USB-C data cable while magnetically attached to a phone with wireless charging active; subsequent toggles work directly |
+| `WPB1026S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `16` | `C1` | Supported | Session-encrypted (`0xE6`); USB-A to USB-C data cable in Web HID Pause-Charge Mode recommended |
+| `WPB1025S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `9`, `19` | `C1` | Supported | Plaintext (`0x06`) primary with automatic fallback to session-encrypted (`0xE6`) across firmware batches |
+| `WPB1025` | Xiaomi Magnetic Power Bank 10000 25W (Integrated Cable) 2027 | `12` | `C2` | Experimental | Dual session-encrypted (`0xE6`) and plaintext (`0x06`) fallback; behavior may vary by firmware batch |
+
+All other WebHID-capable Xiaomi power bank models (`PB1067MI`, `P15`, `P17`, `PB2020`, `PB2021`, `PB2045MI`, `PB2067MI`, `P25`, `NPB1055R`, `AC1067`, `WPB1007ZX`, `X005`–`X010`, 24 configurations in total) are supported for battery telemetry, per-cell diagnostics, and protection fault history.
+
+## USB HID Command Reference
+
+All frames use header `0xA5`, 1-byte opcode, 1-byte payload length, variable payload, and trailing CRC-8 (polynomial `0x07`):
+
+| Request | Response | Description |
+| --- | --- | --- |
+| `0x00` | `0x10` / `0xFE` | Handshake and heartbeat keepalive; reads `modelId`, raw serial bytes, and charge state |
+| `0x01` | `0x11` | Pack SoC, health, cycle count, voltage, current, temperature, topology, and fault count |
+| `0x02` | `0x12` | Per-cell voltage, current, and NTC sensor temperature telemetry |
+| `0x03` | `0x13` | Historical protection event batches (up to 7 records per query) |
+| `0x04` | `0x14` | Per-cell GB 24/28-character identity code (30/32/34-byte tolerance and auto-retry) |
+| `0x05` | `0x15` | Exit USB communication mode with firmware status acknowledgement |
+| `0x06` | `0x16` | Plaintext Qi2.2 wireless fast-charging enable/disable |
+| `0x07` | `0x17` | Read back current Qi2.2 wireless fast-charging state |
+| `0x08` | `0x18` | Firmware cell model string and `LTT` / `HTT` protection thresholds (`modelId > 15`) |
+| `0xE6` | `0xF6` | Session-bound AES-128-CCM encrypted Qi2.2 enable/disable |
 
 ## Project Layout
 
@@ -76,6 +111,9 @@ deploy/
   upload-assets.mjs
   upload-test-pack.mjs
   wrangler.toml
+docs/
+  assets/
+    sponsor-qr.jpg
 tests/
 ```
 
@@ -104,6 +142,12 @@ CF_API_TOKEN=<token> node deploy/deploy.mjs <accountId> [d1DatabaseId]
 ```bash
 CF_API_TOKEN=<token> node deploy/upload-test-pack.mjs <accountId>
 ```
+
+## Sponsor
+
+If this project has been helpful to you, feel free to buy me a coffee.
+
+![Sponsor QR](docs/assets/sponsor-qr.jpg)
 
 ## Credits
 
