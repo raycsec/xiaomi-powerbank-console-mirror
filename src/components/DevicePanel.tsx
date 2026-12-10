@@ -149,7 +149,7 @@ export default function DevicePanel() {
           <div className="kv-row">
             <span className="kv-label">{t("field_charge_state")}</span>
             <span className="kv-value" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span>{t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")}</span>
+              {!isNoChargeUsbState && <span>{t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")}</span>}
               <span className={`pill ${isNoChargeUsbState ? "pill--green" : "pill--amber"}`}>
                 {isNoChargeUsbState ? t("webhid_usb_ok") : t("webhid_usb_warn")}
               </span>

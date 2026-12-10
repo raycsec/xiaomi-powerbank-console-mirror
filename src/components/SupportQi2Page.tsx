@@ -22,6 +22,7 @@ export default function SupportQi2Page() {
   const [trialLog, setTrialLog] = useState<HidLogEntry[]>([]);
   const [currentState, setCurrentState] = useState<{ tone: string; text: string }>({ tone: "gray", text: "待测试" });
   const [busy, setBusy] = useState(false);
+  const [show0525sNotice, setShow0525sNotice] = useState(false);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -31,6 +32,7 @@ export default function SupportQi2Page() {
 
   const runTrial = async (targetEnabled: boolean) => {
     setBusy(true);
+    setShow0525sNotice(false);
     setCurrentState({ tone: "blue", text: targetEnabled ? "开启中…" : "关闭中…" });
     const collected: HidLogEntry[] = [];
     setTrialLog([]);
@@ -53,6 +55,7 @@ export default function SupportQi2Page() {
       const protocols = buildDualPollProtocols(hello);
       const res = await client.setQi2(targetEnabled, protocols);
       const isEnabledNow = res.status?.enabled ?? targetEnabled;
+      if (isEnabledNow) setShow0525sNotice(false);
       setCurrentState({
         tone: "green",
         text: isEnabledNow ? "已开启" : "已关闭",
@@ -132,6 +135,24 @@ export default function SupportQi2Page() {
           </button>
           <span className={`pill pill--${currentState.tone}`}>当前状态：{currentState.text}</span>
         </div>
+        {show0525sNotice && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: "10px 12px",
+              borderRadius: 10,
+              background: "var(--amber-bg)",
+              border: "1px solid var(--amber-border)",
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--amber-text)" }}>
+              {t("qi2_0525s_unopened_title")}
+            </div>
+            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--text-primary)", marginTop: 3 }}>
+              {t("qi2_0525s_unopened_desc")}
+            </div>
+          </div>
+        )}
         <div ref={logBoxRef} className="proto-log-box">
           {trialLog.length ? (
             trialLog.map((l: HidLogEntry, idx: number) => (

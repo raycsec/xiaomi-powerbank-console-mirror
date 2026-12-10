@@ -218,6 +218,25 @@ export default function Wpb0525sTestPage() {
             )}
           </div>
         )}
+
+        {hello && (hello.modelId === 10 || hello.modelConfig?.model === "WPB0525S") && (!qi2Status?.enabled) && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: "10px 12px",
+              borderRadius: 10,
+              background: "var(--amber-bg)",
+              border: "1px solid var(--amber-border)",
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--amber-text)" }}>
+              检测到 WPB0525S 且 Qi2.2 未开启 · 首次开启特别提示
+            </div>
+            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--text-primary)", marginTop: 3 }}>
+              首次开启请务必使用 USB-A 转 USB-C 数据线连接电脑，并将充电宝磁吸到手机上开启无线充电后再点击「连接并开启 Qi2.2」；首次开启成功后，后续开关无需再磁吸手机。
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="card">

@@ -107,6 +107,7 @@ export default function Qi2Card({
 
   const enabled = qi2Status?.enabled === true;
   const isExperimental = qi2.mode === "experimental";
+  const show0525sFirstUnlockNotice = is0525s && !enabled;
   const busyText = stage && STAGE_KEY_MAP[stage] ? t(STAGE_KEY_MAP[stage]) : t(enabled ? "qi2_btn_working" : "qi2_btn_enabling");
 
   return (
@@ -127,7 +128,7 @@ export default function Qi2Card({
           <p className="card-subtitle" style={{ marginTop: 4 }}>
             {enabled ? t("qi2_card_desc_on") : t("qi2_card_desc_off")}
           </p>
-          {(!enabled || Boolean(error)) && (
+          {!show0525sFirstUnlockNotice && (!enabled || Boolean(error)) && (
             <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
               {t("qi2_cable_tip")}
             </p>
@@ -159,6 +160,26 @@ export default function Qi2Card({
           )}
         </div>
       </div>
+
+      {show0525sFirstUnlockNotice && (
+        <div
+          style={{
+            marginTop: 12,
+            padding: "10px 12px",
+            borderRadius: 10,
+            background: "var(--amber-bg)",
+            border: "1px solid var(--amber-border)",
+          }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 700, color: "var(--amber-text)" }}>
+            {t("qi2_0525s_unopened_title")}
+          </div>
+          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--text-primary)", marginTop: 3 }}>
+            {t("qi2_0525s_unopened_desc")}
+          </div>
+        </div>
+      )}
+
       {testSitePromptNode}
     </section>
   );
