@@ -108,7 +108,6 @@ CF_API_TOKEN=<token> node deploy/upload-test-pack.mjs <accountId>
 ## Credits
 
 - Xiaomi official frontend (`powerbank.mieco.net`): original page layout, base USB HID protocol framing, visual style, and model specifications. All trademarks and copyrights belong to Xiaomi Corporation.
-- `yunhaocloud-collab/xiaomi-powerbank-console-WPB1026S`: public reference for `WPB1026S` encrypted configuration framing.
 
 If you are a rights holder and believe any material in this repository should be removed or adjusted, please open an issue.
 

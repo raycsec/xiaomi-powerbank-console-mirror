@@ -108,7 +108,6 @@ CF_API_TOKEN=<token> node deploy/upload-test-pack.mjs <accountId>
 ## 致谢与声明
 
 - 小米官方前端（`powerbank.mieco.net`）：原始页面布局、基础 USB HID 帧协议、界面视觉与机型参数来源。相关商标与版权归小米公司所有。
-- `yunhaocloud-collab/xiaomi-powerbank-console-WPB1026S`：`WPB1026S` 加密设置帧格式公开参考实现。
 
 若您是相关权利人并认为本仓库包含不宜公开的内容，请通过 Issue 联系处理。
 
