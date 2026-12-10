@@ -67,6 +67,10 @@ export interface HidClientCallbacks {
   consoleLog?: boolean;
 }
 
+export interface HidRequestOptions {
+  silent?: boolean;
+}
+
 export interface BatteryIdQueryOptions {
   maxRetries?: number;
   retryDelayMs?: number;
@@ -77,6 +81,7 @@ interface PendingEntry {
   resolve: (payload: TaggedPayload) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  silent: boolean;
 }
 
 export class HidClient {
@@ -215,8 +220,14 @@ export class HidClient {
     }
   }
 
-  async getBatteryInfo(): Promise<BatteryInfo> {
-    const payload = await this.request(CMD.GET_BATTERY_INFO, RESP.BATTERY_INFO, TIMEOUT_MS.COMMAND);
+  async getBatteryInfo(options: HidRequestOptions = {}): Promise<BatteryInfo> {
+    const payload = await this.request(
+      CMD.GET_BATTERY_INFO,
+      RESP.BATTERY_INFO,
+      TIMEOUT_MS.COMMAND,
+      new Uint8Array(0),
+      options,
+    );
     return decodeBatteryInfo(payload);
   }
 
@@ -329,18 +340,38 @@ export class HidClient {
     return next;
   }
 
-  request(command: number, expectedResp: number | number[], timeoutMs: number, payload: Uint8Array = new Uint8Array(0)): Promise<TaggedPayload> {
+  request(
+    command: number,
+    expectedResp: number | number[],
+    timeoutMs: number,
+    payload: Uint8Array = new Uint8Array(0),
+    options: HidRequestOptions = {},
+  ): Promise<TaggedPayload> {
     const frame = buildCommandFrame(command, payload);
-    return this.enqueue(() => this.requestRawUnlocked(command, expectedResp, timeoutMs, frame));
+    return this.enqueue(() => this.requestRawUnlocked(command, expectedResp, timeoutMs, frame, undefined, options));
   }
 
-  requestUnlocked(command: number, expectedResp: number | number[], timeoutMs: number, payload: Uint8Array = new Uint8Array(0)): Promise<TaggedPayload> {
-    return this.requestRawUnlocked(command, expectedResp, timeoutMs, buildCommandFrame(command, payload));
+  requestUnlocked(
+    command: number,
+    expectedResp: number | number[],
+    timeoutMs: number,
+    payload: Uint8Array = new Uint8Array(0),
+    options: HidRequestOptions = {},
+  ): Promise<TaggedPayload> {
+    return this.requestRawUnlocked(command, expectedResp, timeoutMs, buildCommandFrame(command, payload), undefined, options);
   }
 
-  async requestRawUnlocked(command: number, expectedResp: number | number[], timeoutMs: number, frame: Uint8Array, label?: string): Promise<TaggedPayload> {
+  async requestRawUnlocked(
+    command: number,
+    expectedResp: number | number[],
+    timeoutMs: number,
+    frame: Uint8Array,
+    label?: string,
+    options: HidRequestOptions = {},
+  ): Promise<TaggedPayload> {
     if (!this.opened) throw new Error("Device is not connected");
     const expectedList = Array.isArray(expectedResp) ? expectedResp : [expectedResp];
+    const silent = Boolean(options.silent);
 
     const responsePromise = new Promise<TaggedPayload>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -348,16 +379,18 @@ export class HidClient {
         reject(new Error(`HID command 0x${command.toString(16).toUpperCase()} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
-      const entry: PendingEntry = { expectedList, resolve, reject, timer };
+      const entry: PendingEntry = { expectedList, resolve, reject, timer, silent };
       for (const key of expectedList) this.pending.set(key, entry);
     });
     void responsePromise.catch(() => undefined);
 
-    this.emitLog("TX", label || `0x${command.toString(16).toUpperCase().padStart(2, "0")}`, frame, {
-      cmd: `0x${command.toString(16).toUpperCase().padStart(2, "0")}`,
-      len: frame.length >= 4 ? frame[2] : 0,
-      frameLen: frame.length,
-    });
+    if (!silent) {
+      this.emitLog("TX", label || `0x${command.toString(16).toUpperCase().padStart(2, "0")}`, frame, {
+        cmd: `0x${command.toString(16).toUpperCase().padStart(2, "0")}`,
+        len: frame.length >= 4 ? frame[2] : 0,
+        frameLen: frame.length,
+      });
+    }
     try {
       await this.transport.send(frame);
     } catch (error) {
@@ -389,20 +422,22 @@ export class HidClient {
     }
 
     for (const frame of frames) {
-      this.emitLog(
-        "RX",
-        `0x${frame.command.toString(16).toUpperCase().padStart(2, "0")}`,
-        frame.raw,
-        {
-          cmd: `0x${frame.command.toString(16).toUpperCase().padStart(2, "0")}`,
-          len: frame.length,
-          crcOk: frame.crcValid,
-          crcIgnored: !frame.crcValid && this.faultIgnoreCrc,
-          decoded: decodeFrameForConsole(frame.command, frame.payload),
-        },
-      );
-
       const waiter = this.pending.get(frame.command);
+      if (!waiter?.silent) {
+        this.emitLog(
+          "RX",
+          `0x${frame.command.toString(16).toUpperCase().padStart(2, "0")}`,
+          frame.raw,
+          {
+            cmd: `0x${frame.command.toString(16).toUpperCase().padStart(2, "0")}`,
+            len: frame.length,
+            crcOk: frame.crcValid,
+            crcIgnored: !frame.crcValid && this.faultIgnoreCrc,
+            decoded: decodeFrameForConsole(frame.command, frame.payload),
+          },
+        );
+      }
+
       if (!waiter) continue;
       clearTimeout(waiter.timer);
       for (const key of waiter.expectedList) this.pending.delete(key);

@@ -83,7 +83,7 @@ export default function DevicePanel() {
               <div className="step-desc">{t("how_step3_desc")}</div>
             </div>
           </div>
-          <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <button
               type="button"
               className="ui-btn ui-btn--primary"
@@ -112,6 +112,7 @@ export default function DevicePanel() {
                 {t("webhid_mode_label")}：{pb.noChargeMode ? t("webhid_mode_on") : t("webhid_mode_off")}
               </span>
             </label>
+            {!pb.noChargeMode && <span className="pill pill--amber">{t("webhid_mode_off_warn")}</span>}
           </div>
         </div>
         {sessionAlertModal}
@@ -201,7 +202,8 @@ export default function DevicePanel() {
           </div>
           <div className="kv-row">
             <span className="kv-label">{t("webhid_mode_label")}</span>
-            <span className="kv-value">
+            <span className="kv-value" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+              {!pb.noChargeMode && <span className="pill pill--amber">{t("webhid_mode_off_warn")}</span>}
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
                 <input
                   type="checkbox"
@@ -246,12 +248,16 @@ export default function DevicePanel() {
       {qi2Cfg && qi2Cfg.mode !== "none" && (
         <Qi2Card
           modelConfig={modelCfg}
+          serialNumber={pb.hello?.serialNumber ?? null}
           qi2Status={pb.qi2Status}
+          qi2EverEnabled={pb.qi2EverEnabled}
           chargeState={liveChargeState}
+          batteryCurrent={pb.battery?.current ?? null}
           noChargeMode={pb.noChargeMode}
           busy={pb.qi2Busy}
           stage={pb.qi2Stage}
           error={pb.qi2Error}
+          onEnableNoChargeMode={() => pb.setNoChargeMode(true)}
           onToggle={pb.toggleQi2}
         />
       )}

@@ -14,7 +14,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HidClient } from "../hid/HidClient.js";
 import { WebHidTransport } from "../hid/WebHidTransport.js";
 import { shouldQueryTempModel } from "../protocol/cellIdentity.js";
-import { TIMEOUT_MS } from "../protocol/constants.js";
+import { TIMEOUT_MS, WIRELESS_WAKE_MIN_CURRENT_MA } from "../protocol/constants.js";
+import {
+  classifyQi2ToggleError,
+  hasDeviceEverEnabledQi2,
+  isFirstTimeWpb0525sDevice,
+  markDeviceQi2EverEnabled,
+} from "../protocol/qi2Readiness.js";
 
 const AUTO_REFRESH_INTERVAL_MS = 3000;
 const MAX_HISTORY_RECORDS = 500;
@@ -23,12 +29,13 @@ export function usePowerBank() {
   const [status, setStatus] = useState<"idle" | "connecting" | "connected">("idle");
   const [noChargeMode, setNoChargeModeState] = useState(true);
   const [hello, setHello] = useState<HandshakeResult | null>(null);
-  const [battery, setBattery] = useState<BatteryInfo | null>(null);
+  const [battery, setBatteryState] = useState<BatteryInfo | null>(null);
   const [cells, setCells] = useState<CellStatus[]>([]);
   const [cellIds, setCellIds] = useState<Record<number, BatteryIdInfo>>({});
   const [tempModel, setTempModel] = useState<TempModelInfo | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [qi2Status, setQi2Status] = useState<Qi2Status | null>(null);
+  const [qi2Status, setQi2StatusState] = useState<Qi2Status | null>(null);
+  const [qi2EverEnabled, setQi2EverEnabled] = useState(false);
   const [qi2Busy, setQi2Busy] = useState(false);
   const [qi2Stage, setQi2Stage] = useState("");
   const [qi2Error, setQi2Error] = useState("");
@@ -37,9 +44,11 @@ export function usePowerBank() {
 
   const clientRef = useRef<HidClient | null>(null);
   const helloRef = useRef<HandshakeResult | null>(null);
+  const batteryRef = useRef<BatteryInfo | null>(null);
   const noChargeModeRef = useRef(true);
   const workerRef = useRef<Worker | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const readinessTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const logsRef = useRef<HidLogEntry[]>([]);
   const refreshingRef = useRef(false);
   const qi2BusyRef = useRef(false);
@@ -47,13 +56,48 @@ export function usePowerBank() {
   const manualDisconnectedRef = useRef(false);
   const recoveryAttemptedRef = useRef(false);
 
+  const setBattery = useCallback((next: BatteryInfo | null) => {
+    batteryRef.current = next;
+    setBatteryState(next);
+    if (next && next.cellCount === 1) {
+      setCells((prev) =>
+        prev.length === 1
+          ? [
+              {
+                ...prev[0],
+                voltage: next.voltage,
+                current: next.current,
+                temperature: prev[0].hasTemperatureSensor ? next.temperature : null,
+              },
+            ]
+          : prev,
+      );
+    }
+  }, []);
+
+  const updateQi2Status = useCallback((next: Qi2Status | null, sn?: string | null) => {
+    setQi2StatusState(next);
+    if (next?.enabled) {
+      setQi2EverEnabled(true);
+      markDeviceQi2EverEnabled(sn ?? helloRef.current?.serialNumber);
+    }
+  }, []);
+
   const appendLog = useCallback((entry: HidLogEntry) => {
     const next = [...logsRef.current.slice(-299), entry];
     logsRef.current = next;
     setLogs(next);
   }, []);
 
+  const stopReadinessPoll = useCallback(() => {
+    if (readinessTimerRef.current) {
+      clearInterval(readinessTimerRef.current);
+      readinessTimerRef.current = null;
+    }
+  }, []);
+
   const stopBackgroundTasks = useCallback(() => {
+    stopReadinessPoll();
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -64,7 +108,7 @@ export function usePowerBank() {
       workerRef.current = null;
     }
     refreshingRef.current = false;
-  }, []);
+  }, [stopReadinessPoll]);
 
   const resetSessionState = useCallback(() => {
     helloRef.current = null;
@@ -75,8 +119,9 @@ export function usePowerBank() {
     setCellIds({});
     setTempModel(null);
     setHistory([]);
-    setQi2Status(null);
-  }, []);
+    setQi2StatusState(null);
+    setQi2EverEnabled(false);
+  }, [setBattery]);
 
   const applyCellSensorMask = (cellList: CellStatus[], helloInfo: HandshakeResult | null): CellStatus[] => {
     const maxSensors = helloInfo?.modelConfig?.display?.maxTemperatureSensors;
@@ -125,7 +170,7 @@ export function usePowerBank() {
       setCells(applyCellSensorMask(cellList, helloInfo));
       if (manual && helloInfo?.modelConfig?.capabilities?.qi2?.mode !== "none") {
         try {
-          setQi2Status(await client.getQi2Status());
+          updateQi2Status(await client.getQi2Status(), helloInfo?.serialNumber);
         } catch {}
       }
       await fetchHistoryIfNeeded(client, batt, helloInfo, false);
@@ -133,7 +178,7 @@ export function usePowerBank() {
     } finally {
       refreshingRef.current = false;
     }
-  }, [fetchHistoryIfNeeded]);
+  }, [fetchHistoryIfNeeded, setBattery, updateQi2Status]);
 
   const loadInitialSnapshot = useCallback(async (client: HidClient, helloInfo: HandshakeResult | null) => {
     refreshingRef.current = true;
@@ -169,9 +214,9 @@ export function usePowerBank() {
 
       if (helloInfo?.modelConfig?.capabilities?.qi2?.mode !== "none") {
         try {
-          setQi2Status(await client.getQi2Status());
+          updateQi2Status(await client.getQi2Status(), helloInfo?.serialNumber);
         } catch {
-          setQi2Status(null);
+          updateQi2Status(null, helloInfo?.serialNumber);
         }
       }
 
@@ -179,7 +224,7 @@ export function usePowerBank() {
     } finally {
       refreshingRef.current = false;
     }
-  }, [fetchHistoryIfNeeded]);
+  }, [fetchHistoryIfNeeded, setBattery, updateQi2Status]);
 
   const startBackgroundTasks = useCallback((client: HidClient, helloInfo: HandshakeResult | null) => {
     stopBackgroundTasks();
@@ -202,6 +247,9 @@ export function usePowerBank() {
   const setNoChargeMode = useCallback((enabled: boolean) => {
     noChargeModeRef.current = enabled;
     setNoChargeModeState(enabled);
+    if (enabled) {
+      setQi2Error((prev) => (prev === "qi2_err_pause_mode_off" ? "" : prev));
+    }
     const client = clientRef.current;
     if (!client?.opened) return;
     if (enabled) {
@@ -254,10 +302,11 @@ export function usePowerBank() {
       const helloInfo = await client.handshake();
       helloRef.current = helloInfo;
       setHello(helloInfo);
-      setStatus("connected");
+      setQi2EverEnabled(hasDeviceEverEnabledQi2(helloInfo.serialNumber));
       await loadInitialSnapshot(client, helloInfo);
+      setStatus("connected");
       startBackgroundTasks(client, helloInfo);
-    } catch (err) {
+    } catch {
       stopBackgroundTasks();
       clientRef.current = null;
       await client.close().catch(() => {});
@@ -302,6 +351,7 @@ export function usePowerBank() {
     const qi2Cfg = hello?.modelConfig?.capabilities?.qi2;
     if (!client || !qi2Cfg?.protocols?.length || qi2BusyRef.current) return;
     qi2BusyRef.current = true;
+    stopReadinessPoll();
     setQi2Busy(true);
     setQi2Stage("handshake");
     setQi2Error("");
@@ -310,15 +360,71 @@ export function usePowerBank() {
       setQi2Stage("writing");
       const result = await client.setQi2(targetEnabled, qi2Cfg.protocols);
       setQi2Stage("readback");
-      setQi2Status(result.status);
+      updateQi2Status(result.status, hello?.serialNumber);
     } catch (err) {
-      setQi2Error(err instanceof Error ? err.message : String(err));
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const latestBatt = batteryRef.current;
+      setQi2Error(
+        classifyQi2ToggleError({
+          rawMessage,
+          targetEnabled,
+          modelId: hello?.modelId,
+          noChargeMode: noChargeModeRef.current,
+          chargeState: latestBatt?.chargeState ?? hello?.chargeState ?? 0,
+          batteryCurrent: latestBatt?.current,
+        }),
+      );
     } finally {
       qi2BusyRef.current = false;
       setQi2Stage("");
       setQi2Busy(false);
     }
-  }, [hello]);
+  }, [hello, stopReadinessPoll, updateQi2Status]);
+
+  useEffect(() => {
+    if (!qi2Error) return;
+    const chg = battery?.chargeState ?? hello?.chargeState ?? 0;
+    const cur = battery?.current ?? 0;
+    if (qi2Error === "qi2_err_usb_power_active" && chg === 0) {
+      setQi2Error("");
+    } else if (qi2Error === "qi2_err_0525s_wireless_asleep" && chg === 0 && Math.abs(cur) >= WIRELESS_WAKE_MIN_CURRENT_MA) {
+      setQi2Error("");
+    }
+  }, [battery, hello, qi2Error]);
+
+  const isFirstTime0525s = isFirstTimeWpb0525sDevice({
+    is0525s: hello?.modelId === 10 || hello?.modelConfig?.model === "WPB0525S",
+    qi2Enabled: qi2Status ? qi2Status.enabled : null,
+    serialNumber: hello?.serialNumber,
+    sessionEverEnabled: qi2EverEnabled,
+  });
+  const shouldWatchReadiness =
+    status === "connected" && noChargeMode && !qi2Busy && isFirstTime0525s;
+
+  useEffect(() => {
+    stopReadinessPoll();
+    if (!shouldWatchReadiness) return undefined;
+
+    readinessTimerRef.current = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const client = clientRef.current;
+      if (!client?.opened || refreshingRef.current || qi2BusyRef.current) return;
+      refreshingRef.current = true;
+      void client
+        .getBatteryInfo({ silent: true })
+        .then((batt) => {
+          if (client.opened && !qi2BusyRef.current) {
+            setBattery(batt);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          refreshingRef.current = false;
+        });
+    }, TIMEOUT_MS.READINESS_POLL);
+
+    return () => stopReadinessPoll();
+  }, [setBattery, shouldWatchReadiness, stopReadinessPoll]);
 
   useEffect(() => {
     if (recoveryAttemptedRef.current) return;
@@ -357,6 +463,7 @@ export function usePowerBank() {
     tempModel,
     history,
     qi2Status,
+    qi2EverEnabled,
     qi2Busy,
     qi2Stage,
     qi2Error,

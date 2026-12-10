@@ -9,6 +9,11 @@ import { resolveModelConfig } from "../src/config/models.js";
 import { buildCommandFrame, bytesToHex } from "../src/protocol/codec.js";
 import { CMD } from "../src/protocol/constants.js";
 import { buildEncryptedQi2Payload } from "../src/protocol/qi2Crypto.js";
+import {
+  classifyQi2ToggleError,
+  evaluateWpb0525sReadiness,
+  isFirstTimeWpb0525sDevice,
+} from "../src/protocol/qi2Readiness.js";
 
 test("Full HID read flow: handshake caches qi2Session, heartbeat preserves session timestamp, disconnect sends 0x05->0x15 and clears session", async () => {
   const transport = new MockHidTransport({ modelId: 16 });
@@ -50,6 +55,98 @@ test("Full HID read flow: handshake caches qi2Session, heartbeat preserves sessi
   assert.ok(transport.sentFrames.some((f) => f.command === CMD.DISCONNECT));
   assert.equal(transport.opened, false);
   assert.equal(client.qi2Session, null);
+});
+
+test("WPB0525S first-time readiness evaluator, error classifier, and silent getBatteryInfo non-interference", async () => {
+  assert.equal(
+    isFirstTimeWpb0525sDevice({ is0525s: true, qi2Enabled: false, serialNumber: "SN0525NEW", sessionEverEnabled: false }),
+    true,
+  );
+  assert.equal(
+    isFirstTimeWpb0525sDevice({ is0525s: false, qi2Enabled: false, serialNumber: "SN1026NEW", sessionEverEnabled: false }),
+    false,
+  );
+  assert.equal(
+    isFirstTimeWpb0525sDevice({ is0525s: true, qi2Enabled: true, serialNumber: "SN0525ON", sessionEverEnabled: false }),
+    false,
+  );
+  assert.equal(
+    isFirstTimeWpb0525sDevice({ is0525s: true, qi2Enabled: false, serialNumber: "SN0525PREV", sessionEverEnabled: true }),
+    false,
+  );
+
+  const rWarn = evaluateWpb0525sReadiness({ noChargeMode: true, chargeState: 0, batteryCurrent: 0 });
+  assert.equal(rWarn.pauseModeReady, true);
+  assert.equal(rWarn.usbIdleReady, true);
+  assert.equal(rWarn.wirelessAwakeReady, false);
+  assert.equal(rWarn.passedCount, 2);
+  assert.equal(rWarn.allReady, false);
+
+  const rUsbFail = evaluateWpb0525sReadiness({ noChargeMode: false, chargeState: 2, batteryCurrent: -600 });
+  assert.equal(rUsbFail.pauseModeReady, false);
+  assert.equal(rUsbFail.usbIdleReady, false);
+  assert.equal(rUsbFail.wirelessAwakeReady, false);
+  assert.equal(rUsbFail.passedCount, 0);
+
+  const rPass = evaluateWpb0525sReadiness({ noChargeMode: true, chargeState: 0, batteryCurrent: 439 });
+  assert.equal(rPass.allReady, true);
+  assert.equal(rPass.passedCount, 3);
+  assert.equal(rPass.absCurrentMa, 439);
+
+  assert.equal(
+    classifyQi2ToggleError({
+      rawMessage: "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+      targetEnabled: true,
+      modelId: 10,
+      noChargeMode: false,
+      chargeState: 0,
+      batteryCurrent: 400,
+    }),
+    "qi2_err_pause_mode_off",
+  );
+  assert.equal(
+    classifyQi2ToggleError({
+      rawMessage: "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+      targetEnabled: true,
+      modelId: 10,
+      noChargeMode: true,
+      chargeState: 2,
+      batteryCurrent: -500,
+    }),
+    "qi2_err_usb_power_active",
+  );
+  assert.equal(
+    classifyQi2ToggleError({
+      rawMessage: "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+      targetEnabled: true,
+      modelId: 10,
+      noChargeMode: true,
+      chargeState: 0,
+      batteryCurrent: 0,
+    }),
+    "qi2_err_0525s_wireless_asleep",
+  );
+
+  const logs = [];
+  const transport = new MockHidTransport({ modelId: 10 });
+  const client = new HidClient(transport, { consoleLog: false, onLog: (e) => logs.push(e) });
+  await client.open();
+  const hello = await client.handshake();
+  const latchedTs = client.qi2Session.timestamp;
+  const beforeLen = logs.length;
+
+  const silentBatt = await client.getBatteryInfo({ silent: true });
+  assert.equal(silentBatt.level, 86);
+  assert.equal(logs.length, beforeLen);
+  assert.equal(client.qi2Session.timestamp, latchedTs);
+
+  const res = await client.setQi2(true, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 0,
+  });
+  assert.equal(res.status.enabled, true);
+  assert.equal(transport.sentFrames.filter((f) => f.command === CMD.HELLO).length, 1);
+  await client.close();
 });
 
 test("WPB1007ZX (modelId = 11) exempts broken firmware CRC-8 while non-11 models strictly reject corrupted CRC-8", async () => {

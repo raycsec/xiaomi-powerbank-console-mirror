@@ -315,6 +315,167 @@ a { color: inherit; text-decoration: none; }
   gap: 10px;
 }
 
+.qi2-switch-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.qi2-switch-hint--warn {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #f59e0b;
+}
+.qi2-switch-hint--pass {
+  background: #065f46;
+  color: #ffffff;
+  border: 1px solid #064e3b;
+}
+
+.qi2-mode-off-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.qi2-ready-card {
+  margin-top: 14px;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.qi2-ready-card--warn {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+}
+.qi2-ready-card--pass {
+  background: #064e3b;
+  border: 1.5px solid #047857;
+}
+.qi2-ready-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.qi2-ready-card__title {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.qi2-ready-card--warn .qi2-ready-card__title {
+  color: #92400e;
+}
+.qi2-ready-card--pass .qi2-ready-card__title {
+  color: #ecfdf5;
+}
+.qi2-ready-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.qi2-ready-card__badge--warn {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #f59e0b;
+}
+.qi2-ready-card__badge--pass {
+  background: #047857;
+  color: #ffffff;
+  border: 1px solid #10b981;
+}
+.qi2-ready-card__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.qi2-ready-card__badge--warn .qi2-ready-card__dot {
+  background: #d97706;
+}
+.qi2-ready-card__badge--pass .qi2-ready-card__dot {
+  background: #6ee7b7;
+}
+
+.qi2-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.qi2-check-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.qi2-check-row--pass {
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+}
+.qi2-check-row--fail {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+}
+.qi2-check-row__main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.qi2-check-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.qi2-check-icon--pass {
+  background: #059669;
+  color: #ffffff;
+}
+.qi2-check-icon--fail {
+  background: #dc2626;
+  color: #ffffff;
+}
+.qi2-ready-card__foot {
+  margin-top: 9px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.qi2-ready-card--warn .qi2-ready-card__foot {
+  color: #92400e;
+}
+.qi2-ready-card--pass .qi2-ready-card__foot {
+  color: #d1fae5;
+}
+
 .badge {
   display: inline-block;
   width: auto;
