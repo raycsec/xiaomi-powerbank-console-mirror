@@ -18,7 +18,7 @@ function opensslDeviceToHostCcm(snStr, timestamp, command, plaintext) {
   material.writeUInt32BE(timestamp >>> 0, 8);
   const key = createHmac("sha256", Buffer.from("MiXiaomiQi22Key!")).update(material).digest().subarray(0, 16);
   const nonce = Buffer.alloc(13);
-  nonce[0] = 0x44; // 'D' device -> host
+  nonce[0] = 0x44;
   nonce.writeUInt32BE(timestamp >>> 0, 1);
   nonce[9] = command & 0xff;
   const cipher = createCipheriv("aes-128-ccm", key, nonce, { authTagLength: 4 });
@@ -58,10 +58,10 @@ test("0x12 decodeCellStatus parses official 5B/cell format (tempC, -127 no senso
   p[1] = 28;
   dv.setInt16(2, 3845, true);
   dv.setInt16(4, -620, true);
-  p[6] = 129; // -127 signed int8 -> no temp sensor
+  p[6] = 129;
   dv.setInt16(7, 3850, true);
   dv.setInt16(9, -615, true);
-  p[11] = 0x00; // optional trailing byte
+  p[11] = 0x00;
 
   const cells = decodeCellStatus(p);
   assert.equal(cells.length, 2);
@@ -96,6 +96,5 @@ test("Complete GB cell database (25 enterprises, 35 Mi codes) & 24 Xiaomi-only m
   for (const [id, code] of [[24, "X006"], [25, "X007"], [26, "X008"], [27, "X005"], [28, "X009"], [29, "X010"]]) {
     assert.equal(resolveModelConfig(id).model, code);
   }
-  // Ensure no non-Xiaomi brands (neoseek / HONOR) are included
   assert.equal(POWER_BANK_MODELS.some((m) => m.id >= 40961), false);
 });

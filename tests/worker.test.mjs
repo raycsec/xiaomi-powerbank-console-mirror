@@ -33,33 +33,15 @@ function createMockR2(files) {
 
 const SAMPLE_BUILT_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><title>小米移动电源详情</title><script type="module" crossorigin src="/eco--usb-device-web/static/assets/index-abc123.js"></script><link rel="stylesheet" crossorigin href="/eco--usb-device-web/static/assets/index-abc123.css"></head><body><div id="root"></div></body></html>`;
 
-test("Worker serves xiaomi.svg with lbs-info header and /api/qi2-stats", async () => {
+test("Worker serves xiaomi.svg with lbs-info header and exposes no upload endpoints", async () => {
   const svgReq = new Request("https://example.com/eco--usb-device-web/static/xiaomi.svg");
   svgReq.cf = { country: "JP" };
   const svgRes = await worker.fetch(svgReq, {});
   assert.equal(svgRes.status, 200);
   assert.equal(svgRes.headers.get("lbs-info"), "JP");
 
-  const statsRes = await worker.fetch(new Request("https://example.com/api/qi2-stats?model=WPB1026S"), {});
-  assert.equal(statsRes.status, 200);
-  const statsJson = await statsRes.json();
-  assert.equal(statsJson.ok, true);
-  assert.equal(statsJson.model, "WPB1026S");
-});
-
-test("Worker enforces auth on /api/qi2-report unless DEV_MODE=1", async () => {
-  const body = JSON.stringify({ model: "WPB1026S", snHash: "0123456789abcdef", action: "on", ok: true });
-  const unauthRes = await worker.fetch(
-    new Request("https://example.com/api/qi2-report", { method: "POST", body }),
-    {},
-  );
-  assert.equal(unauthRes.status, 403);
-
-  const devRes = await worker.fetch(
-    new Request("https://example.com/api/qi2-report", { method: "POST", body }),
-    { MIRROR_DEV_MODE: "1" },
-  );
-  assert.equal(devRes.status, 200);
+  const unknownApiRes = await worker.fetch(new Request("https://example.com/api/non-existent", { method: "POST" }), { MIRROR_DEV_MODE: "1" });
+  assert.equal(unknownApiRes.status, 404);
 });
 
 test("Worker full gate flow serves built R2 index.html with nonce & blocks direct index.html bypass", async () => {
@@ -225,19 +207,16 @@ test("Worker CN optimization: same-origin R2 edge cache, ETag 304, Link preload 
   };
   const env = { XIAOMI_MIRROR: mockR2, __EDGE_CACHE: mockCache, MIRROR_DEV_MODE: "1" };
 
-  // 1st R2 asset request hits origin & caches at edge
   const a1 = await worker.fetch(new Request("https://mirror.example.com/eco--usb-device-web/static/assets/index-cn1.js"), env);
   assert.equal(a1.status, 200);
   assert.equal(a1.headers.get("etag"), '"etag-cn1"');
   assert.equal(a1.headers.get("cache-control"), "public, max-age=31536000, immutable");
   assert.equal(r2Reads, 1);
 
-  // 2nd R2 asset request served from edge cache without hitting R2 origin
   const a2 = await worker.fetch(new Request("https://mirror.example.com/eco--usb-device-web/static/assets/index-cn1.js"), env);
   assert.equal(a2.status, 200);
   assert.equal(r2Reads, 1);
 
-  // Conditional request with matching ETag returns 304 Not Modified
   const a3 = await worker.fetch(
     new Request("https://mirror.example.com/eco--usb-device-web/static/assets/index-cn1.js", {
       headers: { "If-None-Match": '"etag-cn1"' },
@@ -246,7 +225,6 @@ test("Worker CN optimization: same-origin R2 edge cache, ETag 304, Link preload 
   );
   assert.equal(a3.status, 304);
 
-  // Authorized HTML carries same-origin Link preload headers & strict same-origin CSP
   const pageRes = await worker.fetch(new Request("https://mirror.example.com/"), env);
   assert.equal(pageRes.status, 200);
   const linkHeader = pageRes.headers.get("link") || "";

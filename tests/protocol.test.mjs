@@ -20,7 +20,7 @@ test("Hello frame layout and CRC-8", () => {
 test("extractFrames handles concatenated and partial packets", () => {
   const f1 = buildCommandFrame(CMD.GET_QI2_STATUS).subarray(0, 4);
   const f2 = buildCommandFrame(CMD.SET_QI2_LEGACY, new Uint8Array([1])).subarray(0, 5);
-  const partial = new Uint8Array([0xa5, 0x17, 0x02, 0x00]); // missing 2 bytes
+  const partial = new Uint8Array([0xa5, 0x17, 0x02, 0x00]);
   const combined = new Uint8Array(f1.length + f2.length + partial.length);
   combined.set(f1, 0);
   combined.set(f2, f1.length);
@@ -59,16 +59,16 @@ test("decodeBatteryInfo matches official 18-byte layout (2B faultValue, series/p
   const p = new Uint8Array(18);
   p[0] = 0;
   p[1] = 1;
-  p[2] = 37; // cycles
-  p[4] = 97; // health
-  p[6] = (1 << 6) | 0; // charging + no fault
-  p[7] = 0x34; p[8] = 0x12; // 2-byte faultValue = 0x1234
-  p[9] = 5; p[10] = 0; // historyErrorCount = 5
-  p[11] = 0x22; // 2S2P -> 4 cells
-  p[12] = 86; // level
-  p[13] = 251; // -5C signed int8
-  p[14] = 0x14; p[15] = 0x1e; // 7700mV
-  p[16] = 0x24; p[17] = 0xfa; // -1500mA
+  p[2] = 37;
+  p[4] = 97;
+  p[6] = (1 << 6) | 0;
+  p[7] = 0x34; p[8] = 0x12;
+  p[9] = 5; p[10] = 0;
+  p[11] = 0x22;
+  p[12] = 86;
+  p[13] = 251;
+  p[14] = 0x14; p[15] = 0x1e;
+  p[16] = 0x24; p[17] = 0xfa;
 
   const info = decodeBatteryInfo(p);
   assert.equal(info.chargeState, 1);

@@ -4,12 +4,12 @@ import path from "node:path";
 
 const token = process.env.CF_API_TOKEN;
 const accountId = process.argv[2];
-const d1Id = process.argv[3];
+const d1Id = process.argv[3] || "";
 const scriptName = process.env.WORKER_NAME || "mirror-mieco";
 const bucketName = process.env.R2_BUCKET || "xiaomi-mirror";
 
-if (!token || !accountId || !d1Id) {
-  console.error("usage: CF_API_TOKEN=... node deploy/deploy.mjs <accountId> <d1DatabaseId>");
+if (!token || !accountId) {
+  console.error("usage: CF_API_TOKEN=... node deploy/deploy.mjs <accountId> [d1DatabaseId]");
   process.exit(1);
 }
 
@@ -22,15 +22,19 @@ if (!modules.includes("index.js")) {
   process.exit(1);
 }
 
+const bindings = [
+  { name: "SECRET_KEY", type: "inherit" },
+  { name: "AGREE_SECRET_KEY", type: "inherit" },
+  { name: "XIAOMI_MIRROR", type: "r2_bucket", bucket_name: bucketName },
+];
+if (d1Id) {
+  bindings.push({ name: "DB", type: "d1", id: d1Id });
+}
+
 const metadata = {
   main_module: "index.js",
   compatibility_date: "2026-05-22",
-  bindings: [
-    { name: "SECRET_KEY", type: "inherit" },
-    { name: "AGREE_SECRET_KEY", type: "inherit" },
-    { name: "DB", type: "d1", id: d1Id },
-    { name: "XIAOMI_MIRROR", type: "r2_bucket", bucket_name: bucketName },
-  ],
+  bindings,
 };
 
 const form = new FormData();
@@ -52,10 +56,10 @@ const check = await fetch(
   `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${scriptName}/bindings`,
   { headers: { Authorization: `Bearer ${token}` } },
 );
-const bindings = (await check.json()).result || [];
-console.log("bindings:", bindings.map((b) => `${b.name}:${b.type}`).join(", "));
-if (!bindings.some((b) => b.name === "DB") || !bindings.some((b) => b.name === "XIAOMI_MIRROR")) {
-  console.error("WARNING: DB or XIAOMI_MIRROR binding missing after deploy");
+const activeBindings = (await check.json()).result || [];
+console.log("bindings:", activeBindings.map((b) => `${b.name}:${b.type}`).join(", "));
+if (!activeBindings.some((b) => b.name === "XIAOMI_MIRROR") || (d1Id && !activeBindings.some((b) => b.name === "DB"))) {
+  console.error("Required Worker bindings missing after deploy");
   process.exit(2);
 }
 console.log("OK: bindings intact");

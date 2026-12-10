@@ -9,9 +9,9 @@ import { CMD, RESP } from "../src/protocol/constants.js";
 import { buildEncryptedQi2Payload } from "../src/protocol/qi2Crypto.js";
 import { POWER_BANK_MODELS, resolveModelConfig } from "../src/config/models.js";
 
-test("[抢占] Concurrent heartbeat & refresh do not preempt Qi2.2 encrypted transaction", async () => {
+test("[并发队列] Concurrent heartbeat & refresh do not preempt Qi2.2 encrypted transaction", async () => {
   const transport = new MockHidTransport({ modelId: 16, responseDelayMs: 5 });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
   await client.handshake();
 
@@ -52,6 +52,7 @@ test("[中断] Physical disconnect mid-transaction rejects cleanly without hangi
     },
   });
   const client = new HidClient(transport, {
+    consoleLog: false,
     onDisconnect: () => {
       disconnectCalled = true;
     },
@@ -69,7 +70,7 @@ test("[中断] Physical disconnect mid-transaction rejects cleanly without hangi
 
 test("[假成功] Rejects when firmware acks 0xF6=0x00 but 6 read-backs remain disabled", async () => {
   const transport = new MockHidTransport({ modelId: 16, fakeWriteSuccess: true });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
   await client.handshake();
 
@@ -87,7 +88,7 @@ test("[假成功/超时] Write timeout rejects and subsequent reads still work",
     modelId: 16,
     dropResponseCommands: [CMD.SET_QI2_LEGACY],
   });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
 
   await assert.rejects(
@@ -99,9 +100,9 @@ test("[假成功/超时] Write timeout rejects and subsequent reads still work",
   await client.close();
 });
 
-test("[6] Firmware rejects stale-timestamp ciphertext & skips redundant write when already enabled", async () => {
+test("[6] Firmware rejects mismatched-timestamp ciphertext & skips redundant write when already enabled", async () => {
   const transport = new MockHidTransport({ modelId: 16, qi2Enabled: false });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
   const hello = await client.handshake();
 
@@ -128,7 +129,7 @@ test("[6] Firmware rejects stale-timestamp ciphertext & skips redundant write wh
   await client.close();
 });
 
-test("[7] All 18 models & extreme hardware boundaries (WPB1007ZX, P25, -20C, -3000mA, unknown ID)", async () => {
+test("[7] All 24 models & extreme hardware boundaries (WPB1007ZX, P25, -20C, -3000mA, unknown ID)", async () => {
   assert.equal(POWER_BANK_MODELS.length, 24);
   for (const m of POWER_BANK_MODELS) {
     assert.ok(m.id > 0 && m.model && m.name && m.nameEn && m.connection);
@@ -151,12 +152,12 @@ test("[7] All 18 models & extreme hardware boundaries (WPB1007ZX, P25, -20C, -30
     cycleCount: 65535,
     level: 0,
   });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
   const hello = await client.handshake();
   assert.equal(hello.modelConfig.isUnknown, true);
   assert.equal(hello.modelConfig.model, "ID_99");
-  assert.deepEqual(hello.modelConfig.capabilities.qi2.protocols, ["encrypted", "encrypted-compat", "legacy"]);
+  assert.deepEqual(hello.modelConfig.capabilities.qi2.protocols, ["encrypted", "legacy"]);
 
   const batt = await client.getBatteryInfo();
   assert.equal(batt.temperature, -20);

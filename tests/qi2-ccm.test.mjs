@@ -50,7 +50,7 @@ for (const vec of VECTORS) {
   });
 }
 
-test("AES-128-CCM matches official wg for 24B WPB0525S SN, null-padded short SN, and health > 100", async () => {
+test("AES-128-CCM matches official layout for 24B WPB0525S SN, null-padded short SN, and health > 100", async () => {
   const sn24 = new TextEncoder().encode("DMPB0525S202600000012345");
   const out24 = await buildEncryptedQi2Payload({ snBytes: sn24, timestamp: 1760000000, health: 98, cycles: 12, enabled: true });
   const outTail = await buildEncryptedQi2Payload({ snBytes: "00012345", timestamp: 1760000000, health: 98, cycles: 12, enabled: true });
@@ -65,7 +65,7 @@ test("AES-128-CCM matches official wg for 24B WPB0525S SN, null-padded short SN,
 
 test("aesCcm dual-backend parity: Node OpenSSL native CCM === WebCrypto RFC 3610 CCM", async () => {
   const { nodeOpenSslAesCcmBackend, webCryptoAesCcmBackend, setAesCcmBackend } = await import("../src/protocol/aesCcm.js");
-  const snBytes = new TextEncoder().encode("84129/EZADJF6Y3000Q6");
+  const snBytes = new TextEncoder().encode("TEST0525S00000009999");
   const params = { snBytes, timestamp: 1795472615, health: 100, cycles: 0, enabled: true };
 
   try {
@@ -77,7 +77,6 @@ test("aesCcm dual-backend parity: Node OpenSSL native CCM === WebCrypto RFC 3610
 
     assert.deepEqual(webcryptoOut, opensslOut);
 
-    // Cross-backend seal -> open parity (0x44 device-to-host)
     const key = new Uint8Array(16).fill(0x42);
     const nonce = new Uint8Array([0x44, 0x6b, 0x04, 0xbc, 0xe7, 0, 0, 0, 0, 0xe6, 0, 0, 0]);
     const pt = new Uint8Array([0x00, 0x64, 0x00, 0x02, 0x01]);
@@ -91,7 +90,6 @@ test("aesCcm dual-backend parity: Node OpenSSL native CCM === WebCrypto RFC 3610
     assert.equal(openedByOpenSsl.ok, true);
     assert.deepEqual(openedByOpenSsl.plaintext, pt);
 
-    // Tampered tag rejected by both backends
     const tampered = new Uint8Array(sealedByOpenSsl);
     tampered[tampered.length - 1] ^= 0xff;
     assert.equal((await nodeOpenSslAesCcmBackend.open({ key, nonce, tagLength: 4 }, tampered)).ok, false);

@@ -8,6 +8,16 @@ import path from "node:path";
 import vm from "node:vm";
 import worker from "../worker/index.js";
 import { WORKER_MAIN_0525S_PROTOCOL_VERSION } from "../worker/api.js";
+import { HidClient } from "../src/hid/HidClient.js";
+import { MockHidTransport } from "../src/hid/MockHidTransport.js";
+import { CMD } from "../src/protocol/constants.js";
+import { resolveModelConfig } from "../src/config/models.js";
+import { buildDualPollProtocols } from "../src/components/SupportQi2Page.js";
+import {
+  evaluateWpb0525sProtocolParity,
+  MAIN_WPB0525S_PROTOCOL_VERSION,
+  runWpb0525sSingleWrite,
+} from "../src/services/wpb0525sPack.js";
 
 const PACK_PATH = path.resolve("public/0525s-test-pack.js");
 const PACK_SOURCE = fs.readFileSync(PACK_PATH, "utf8");
@@ -35,134 +45,144 @@ function createMockR2(files) {
   };
 }
 
-const SAMPLE_BUILT_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><title>小米移动电源详情</title><script src="/0525s-test-pack.js" data-wpb0525s-pack="1"></script><script type="module" crossorigin src="/eco--usb-device-web/static/assets/index-abc123.js"></script></head><body><div id="root"></div></body></html>`;
+const SAMPLE_BUILT_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><title>小米移动电源详情</title><link rel="stylesheet" crossorigin href="/eco--usb-device-web/static/assets/index-abc123.css"><script defer src="/0525s-test-pack.js" data-wpb0525s-pack="1"></script><script type="module" crossorigin src="/eco--usb-device-web/static/assets/index-abc123.js"></script></head><body><div id="root"></div></body></html>`;
 
-test("0525s-test-pack.js loads cleanly as plain JS and aligns with main protocol version by default", () => {
+test("Slimmed 0525s-test-pack.js aligns with v43 main protocol version without internal timestamp jargon", () => {
   const pack = loadPackInSandbox();
-  assert.ok(pack, "pack should attach to globalThis.__WPB0525S_TEST_PACK__");
+  assert.ok(pack);
   assert.equal(pack.protocolVersion, WORKER_MAIN_0525S_PROTOCOL_VERSION);
+  assert.equal(pack.protocolVersion, MAIN_WPB0525S_PROTOCOL_VERSION);
   assert.equal(pack.testSitePath, "/0525s-test");
-  assert.ok(Array.isArray(pack.algorithms) && pack.algorithms.length === 10);
-  assert.equal(typeof pack.formatDebugEntry, "function");
-  assert.equal(typeof pack.formatGroupResult, "function");
-  assert.equal(typeof pack.formatSummary, "function");
-  assert.equal(typeof pack.formatTelemetryPayload, "function");
-  assert.equal(typeof pack.formatApiOutput, "function");
+  assert.equal(pack.algorithms.length, 1);
+  assert.equal(pack.algorithms[0].id, "encrypted-session");
+
+  const parity = evaluateWpb0525sProtocolParity(pack);
+  assert.equal(parity.matched, true);
+  assert.equal(parity.shouldShowTestSitePrompt, false);
 });
 
-test("0525s-test-pack.js supports arbitrary N algorithm groups without truncation and customizable version/outputs", () => {
-  const pack = loadPackInSandbox();
-  pack.testSiteVersion = "v39-custom-exp.9";
-  pack.protocolVersion = "0525s-proto-2026.12.01-r2";
+test("SupportQi2Page buildDualPollProtocols always polls both encrypted and plaintext across models", () => {
+  const baseHello = {
+    isEcho: false,
+    timestamp: 1796930513,
+    snBytes: new Uint8Array(20),
+    serialNumber: "TEST12345678",
+    chargeState: 0,
+  };
 
-  const syntheticResults = Array.from({ length: 18 }, (_, i) =>
-    pack.formatGroupResult({
-      algorithmId: `exp-group-${i + 1}`,
-      group: i < 10 ? "encrypted-exp" : "custom-exp",
-      name: `实验组 #${i + 1}`,
-      ok: i === 17,
-      skipped: false,
-      writeStatus: i === 17 ? 0 : 1,
-      settled: i === 17,
-      attempts: i === 17 ? 1 : 0,
-      durationMs: 120 + i,
-      detail: i === 17 ? "ok" : "rejected (status=1)",
-      params: { idx: i + 1 },
-    }),
+  assert.deepEqual(
+    buildDualPollProtocols({ ...baseHello, modelId: 10, modelConfig: resolveModelConfig(10) }),
+    ["encrypted", "legacy"],
   );
+  assert.deepEqual(
+    buildDualPollProtocols({ ...baseHello, modelId: 16, modelConfig: resolveModelConfig(16) }),
+    ["encrypted", "legacy"],
+  );
+  assert.deepEqual(
+    buildDualPollProtocols({ ...baseHello, modelId: 9, modelConfig: resolveModelConfig(9) }),
+    ["legacy", "encrypted"],
+  );
+  assert.deepEqual(
+    buildDualPollProtocols({ ...baseHello, modelId: 19, modelConfig: resolveModelConfig(19) }),
+    ["legacy", "encrypted"],
+  );
+  assert.deepEqual(
+    buildDualPollProtocols({ ...baseHello, modelId: 27, modelConfig: resolveModelConfig(27) }),
+    ["encrypted", "legacy"],
+  );
+  assert.deepEqual(
+    buildDualPollProtocols({ ...baseHello, isEcho: true, modelId: null, modelConfig: null }),
+    ["legacy"],
+  );
+});
 
-  const summary = pack.formatSummary({
-    targetEnabled: true,
-    startedAt: "2026-11-27T00:00:00.000Z",
-    finishedAt: "2026-11-27T00:00:05.000Z",
-    durationMs: 5000,
-    results: syntheticResults,
+test("UI components and i18n locales use Web HID Pause-Charge Mode and zero forbidden phrases", () => {
+  const checkFiles = [
+    "src/i18n/locales/zh-CN.ts",
+    "src/i18n/locales/en.ts",
+    "src/components/DevicePanel.tsx",
+    "src/components/Qi2Card.tsx",
+    "src/components/SupportQi2Page.tsx",
+    "src/components/Wpb0525sTestPage.tsx",
+    "public/0525s-test-pack.js",
+  ];
+  const forbidden = [
+    "锁定握手时间戳",
+    "单次握手固定时间戳",
+    "0xE6 加密写入",
+    "0x07 回读校验",
+    "严格锁定首次握手时间戳",
+    "session timestamp locked",
+    "不充电模式",
+  ];
+  for (const rel of checkFiles) {
+    const text = fs.readFileSync(path.resolve(rel), "utf8");
+    for (const phrase of forbidden) {
+      assert.equal(text.includes(phrase), false, `${rel} should not contain "${phrase}"`);
+    }
+  }
+  const zhText = fs.readFileSync(path.resolve("src/i18n/locales/zh-CN.ts"), "utf8");
+  const enText = fs.readFileSync(path.resolve("src/i18n/locales/en.ts"), "utf8");
+  assert.ok(zhText.includes("Web HID暂停充电模式"));
+  assert.ok(enText.includes("Web HID Pause-Charge Mode"));
+});
+
+test("runWpb0525sSingleWrite executes one 0xE6 write reusing initial handshake with zero extra Hellos", async () => {
+  const pack = loadPackInSandbox();
+  const sn24 = new Uint8Array(24);
+  sn24.set(new TextEncoder().encode("TEST0525S00000001234"), 0);
+  const transport = new MockHidTransport({
+    modelId: 10,
+    snBytes: sn24,
+    chargeState: 0,
+    health: 100,
+    cycleCount: 5,
+    acceptEncryptedQi2: true,
+    acceptLegacyQi2: false,
   });
 
-  assert.equal(summary.testSiteVersion, "v39-custom-exp.9");
-  assert.equal(summary.protocolVersion, "0525s-proto-2026.12.01-r2");
-  assert.equal(summary.totalGroups, 18);
-  assert.equal(summary.passedCount, 1);
-  assert.equal(summary.failedCount, 17);
-  assert.equal(summary.winningAlgorithmId, "exp-group-18");
+  const client = new HidClient(transport, { consoleLog: false });
+  await client.open();
+  await client.handshake();
+  const summary = await runWpb0525sSingleWrite(client, true, pack);
+
   assert.equal(summary.overallOk, true);
-
-  const telemetry = pack.formatTelemetryPayload(
-    { model: "WPB0525S", snHash: "0123456789abcdef", action: "on", ok: true, info: { modelId: 10 } },
-    summary,
-  );
-  assert.equal(telemetry.appVersion, "v39-custom-exp.9");
-  assert.equal(telemetry.info.totalGroups, 18);
-  assert.equal(telemetry.info.groupResults.length, 18);
-  assert.equal(telemetry.info.winningAlgorithmId, "exp-group-18");
-
-  const apiOut = pack.formatApiOutput("/0525s-test/export", { custom: true });
-  assert.equal(apiOut.testSiteVersion, "v39-custom-exp.9");
-  assert.equal(apiOut.protocolVersion, "0525s-proto-2026.12.01-r2");
-  assert.equal(apiOut.custom, true);
+  assert.equal(summary.totalGroups, 1);
+  assert.equal(summary.winningAlgorithmId, "encrypted-session");
+  assert.equal(summary.results[0].params.helloChgState, 0);
+  assert.equal(transport.sentFrames.filter((f) => f.command === CMD.HELLO).length, 1);
+  assert.equal(transport.sentFrames.filter((f) => f.command === CMD.SET_QI2_ENCRYPTED).length, 1);
+  await client.close();
 });
 
-test("Merged Worker serves /0525s-test, /0525s-test-pack.js (no-cache), and /api/0525s-test/* endpoints", async () => {
+test("Worker injects asset prefetch tags on CN consent page and serves /0525s-test with strict CSP", async () => {
   const mockR2 = createMockR2({
     "eco--usb-device-web/static/index.html": SAMPLE_BUILT_HTML,
     "eco--usb-device-web/static/0525s-test-pack.js": PACK_SOURCE,
   });
-  const env = { XIAOMI_MIRROR: mockR2, MIRROR_DEV_MODE: "1" };
 
-  // 1. /0525s-test HTML route served by same merged Worker
+  const cnReq = new Request("https://example.com/");
+  cnReq.cf = { country: "CN" };
+  const consentRes = await worker.fetch(cnReq, { XIAOMI_MIRROR: mockR2 });
+  assert.equal(consentRes.status, 200);
+  const consentHtml = await consentRes.text();
+  assert.ok(consentHtml.includes('<link rel="prefetch" href="/eco--usb-device-web/static/assets/index-abc123.js" as="script" />'));
+  assert.ok(consentHtml.includes('<link rel="prefetch" href="/eco--usb-device-web/static/assets/index-abc123.css" as="style" />'));
+
+  const env = { XIAOMI_MIRROR: mockR2, MIRROR_DEV_MODE: "1" };
   const pageRes = await worker.fetch(new Request("https://example.com/0525s-test"), env);
   assert.equal(pageRes.status, 200);
-  const html = await pageRes.text();
-  assert.ok(html.includes("/0525s-test-pack.js"));
-  assert.match(html, /<script nonce="[a-f0-9]+" src="\/0525s-test-pack\.js"/);
+  const csp = pageRes.headers.get("content-security-policy") || "";
+  assert.ok(csp.includes("connect-src 'self';"));
+  assert.ok(!csp.includes("127.0.0.1:38525"));
 
-  // 2. /0525s-test/ trailing slash also supported
-  const pageSlashRes = await worker.fetch(new Request("https://example.com/0525s-test/"), env);
-  assert.equal(pageSlashRes.status, 200);
-
-  // 3. /0525s-test-pack.js served with no-cache for hot updates
   const packRes = await worker.fetch(new Request("https://example.com/0525s-test-pack.js"), env);
   assert.equal(packRes.status, 200);
-  assert.match(packRes.headers.get("content-type") || "", /javascript/);
   assert.equal(packRes.headers.get("cache-control"), "no-cache, must-revalidate");
-  assert.ok((await packRes.text()).includes("__WPB0525S_TEST_PACK__"));
 
-  // 4. GET /api/0525s-test/meta
   const metaRes = await worker.fetch(new Request("https://example.com/api/0525s-test/meta"), env);
   assert.equal(metaRes.status, 200);
   const metaJson = await metaRes.json();
   assert.equal(metaJson.ok, true);
-  assert.equal(metaJson.mergedWorker, true);
-  assert.equal(metaJson.testSitePath, "/0525s-test");
-  assert.equal(metaJson.packUrl, "/0525s-test-pack.js");
   assert.equal(metaJson.mainProtocolVersion, WORKER_MAIN_0525S_PROTOCOL_VERSION);
-
-  // 5. POST /api/0525s-test/report enforces auth when MIRROR_DEV_MODE != 1, accepts N-group adaptive payload when authorized
-  const reportBody = JSON.stringify({
-    model: "WPB0525S",
-    snHash: "0123456789abcdef",
-    action: "on",
-    ok: false,
-    appVersion: "v39-0525s-test.1",
-    detail: "0525s-test-failed(20)",
-    info: {
-      totalGroups: 20,
-      groupResults: Array.from({ length: 20 }, (_, i) => ({ id: `g-${i + 1}`, ok: false, writeStatus: 1 })),
-    },
-  });
-  const unauthRes = await worker.fetch(
-    new Request("https://example.com/api/0525s-test/report", { method: "POST", body: reportBody }),
-    { XIAOMI_MIRROR: mockR2 },
-  );
-  assert.equal(unauthRes.status, 403);
-
-  const okReportRes = await worker.fetch(
-    new Request("https://example.com/api/0525s-test/report", { method: "POST", body: reportBody }),
-    env,
-  );
-  assert.equal(okReportRes.status, 200);
-  const okReportJson = await okReportRes.json();
-  assert.equal(okReportJson.ok, true);
-  assert.equal(okReportJson.adaptive, true);
-  assert.equal(okReportJson.groupCount, 20);
 });

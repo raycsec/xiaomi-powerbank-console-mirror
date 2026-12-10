@@ -8,6 +8,7 @@ import type {
   HidTransport,
   HistoryEntry,
   Qi2ProtocolId,
+  Qi2SessionMaterial,
   Qi2SetResult,
   Qi2Status,
   TempModelInfo,
@@ -24,9 +25,14 @@ import {
   decodeQi2WriteResponse,
   decodeTempModel,
 } from "../protocol/decoders.js";
-import { buildCommandFrame, buildHelloFrame, bytesToHex, extractFrames } from "../protocol/codec.js";
+import {
+  buildCommandFrame,
+  buildHelloFrame,
+  buildHelloFrameWithTimestamp,
+  bytesToHex,
+  extractFrames,
+} from "../protocol/codec.js";
 import { QI2_STRATEGIES } from "../protocol/qi2Strategies.js";
-
 
 function decodeFrameForConsole(cmd: number, payload: Uint8Array): unknown {
   try {
@@ -70,6 +76,7 @@ export class HidClient {
   commandQueue: Promise<unknown>;
   detachReport: (() => void) | null;
   detachDisconnect: (() => void) | null;
+  qi2Session: Qi2SessionMaterial | null;
 
   constructor(transport: HidTransport, callbacks: HidClientCallbacks = {}) {
     this.transport = transport;
@@ -83,9 +90,11 @@ export class HidClient {
     this.commandQueue = Promise.resolve();
     this.detachReport = null;
     this.detachDisconnect = null;
+    this.qi2Session = null;
   }
 
   async open(): Promise<void> {
+    this.qi2Session = null;
     await this.transport.open();
     this.opened = true;
     this.detachReport = this.transport.onInputReport((data) => this.handleInputReport(data));
@@ -96,6 +105,7 @@ export class HidClient {
   async close(): Promise<void> {
     this.sessionVersion += 1;
     this.opened = false;
+    this.qi2Session = null;
     this.rejectAll(new Error("Session closed"));
     this.detachReport?.();
     this.detachDisconnect?.();
@@ -122,6 +132,7 @@ export class HidClient {
       this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Hello"),
     );
     if (payload.__command === RESP.ECHO) {
+      this.qi2Session = null;
       return {
         isEcho: true,
         timestamp,
@@ -132,14 +143,23 @@ export class HidClient {
         modelConfig: null,
       };
     }
-    return { isEcho: false, timestamp, ...decodeHelloResponse(payload) };
+    const decoded = decodeHelloResponse(payload);
+    this.qi2Session = {
+      timestamp,
+      snBytes: decoded.snBytes,
+      modelId: decoded.modelId,
+      chargeState: decoded.chargeState,
+    };
+    return { isEcho: false, timestamp, ...decoded };
   }
 
   async sendHeartbeat(): Promise<void> {
     if (!this.opened) return;
     const version = this.sessionVersion;
     try {
-      const { frame } = buildHelloFrame();
+      const frame = this.qi2Session
+        ? buildHelloFrameWithTimestamp(this.qi2Session.timestamp)
+        : buildHelloFrame().frame;
       await this.enqueue(() =>
         this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Heartbeat"),
       );
@@ -200,7 +220,7 @@ export class HidClient {
 
   async setQi2(
     targetEnabled: boolean,
-    protocolChain: Qi2ProtocolId[] = ["encrypted", "encrypted-compat", "legacy"],
+    protocolChain: Qi2ProtocolId[] = ["encrypted", "legacy"],
     options: Qi2ExecuteOptions = {},
   ): Promise<Qi2SetResult> {
     if (!protocolChain.length) {
@@ -325,6 +345,7 @@ export class HidClient {
   handleUnexpectedDisconnect(): void {
     if (!this.opened) return;
     this.opened = false;
+    this.qi2Session = null;
     this.sessionVersion += 1;
     this.rejectAll(new Error("Device disconnected"));
     this.callbacks.onDisconnect?.();

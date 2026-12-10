@@ -13,18 +13,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HidClient } from "../hid/HidClient.js";
 import { WebHidTransport } from "../hid/WebHidTransport.js";
 import { TIMEOUT_MS } from "../protocol/constants.js";
-import { reportQi2Event } from "../services/qi2Telemetry.js";
-import {
-  FALLBACK_WPB0525S_TEST_PACK,
-  isWpb0525sDevice,
-  MAIN_WPB0525S_PROTOCOL_VERSION,
-  runWpb0525sAlgorithmPack,
-} from "../services/wpb0525sPack.js";
 
 const AUTO_REFRESH_INTERVAL_MS = 3000;
 
 export function usePowerBank() {
   const [status, setStatus] = useState<"idle" | "connecting" | "connected">("idle");
+  const [noChargeMode, setNoChargeModeState] = useState(true);
   const [hello, setHello] = useState<HandshakeResult | null>(null);
   const [battery, setBattery] = useState<BatteryInfo | null>(null);
   const [cells, setCells] = useState<CellStatus[]>([]);
@@ -38,6 +32,8 @@ export function usePowerBank() {
   const [logs, setLogs] = useState<HidLogEntry[]>([]);
 
   const clientRef = useRef<HidClient | null>(null);
+  const helloRef = useRef<HandshakeResult | null>(null);
+  const noChargeModeRef = useRef(true);
   const workerRef = useRef<Worker | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const logsRef = useRef<HidLogEntry[]>([]);
@@ -88,7 +84,7 @@ export function usePowerBank() {
     }
   }, []);
 
-  const refreshLive = useCallback(async (client: HidClient, helloInfo: HandshakeResult | null) => {
+  const refreshLive = useCallback(async (client: HidClient, helloInfo: HandshakeResult | null, manual = false) => {
     if (!client?.opened || refreshingRef.current || qi2BusyRef.current) return;
     refreshingRef.current = true;
     try {
@@ -96,9 +92,13 @@ export function usePowerBank() {
       setBattery(batt);
       const cellList = batt.cellCount > 0 ? await client.getCellStatus(batt.cellCount) : [];
       setCells(applyCellSensorMask(cellList, helloInfo));
+      if (manual && helloInfo?.modelConfig?.capabilities?.qi2?.mode !== "none") {
+        try {
+          setQi2Status(await client.getQi2Status());
+        } catch {}
+      }
       await fetchHistoryIfNeeded(client, batt, helloInfo, false);
     } catch {
-      // Transient polling errors are ignored; physical disconnect triggers onDisconnect.
     } finally {
       refreshingRef.current = false;
     }
@@ -145,6 +145,9 @@ export function usePowerBank() {
 
   const startBackgroundTasks = useCallback((client: HidClient, helloInfo: HandshakeResult | null) => {
     stopBackgroundTasks();
+    if (noChargeModeRef.current) {
+      return;
+    }
     if (typeof Worker !== "undefined") {
       const worker = new Worker(new URL("../workers/heartbeat.worker.ts", import.meta.url), { type: "module" });
       worker.onmessage = () => {
@@ -154,9 +157,33 @@ export function usePowerBank() {
       workerRef.current = worker;
     }
     pollTimerRef.current = setInterval(() => {
-      void refreshLive(client, helloInfo);
+      void refreshLive(client, helloInfo, false);
     }, AUTO_REFRESH_INTERVAL_MS);
   }, [refreshLive, stopBackgroundTasks]);
+
+  const setNoChargeMode = useCallback((enabled: boolean) => {
+    noChargeModeRef.current = enabled;
+    setNoChargeModeState(enabled);
+    const client = clientRef.current;
+    if (!client?.opened) return;
+    if (enabled) {
+      stopBackgroundTasks();
+      appendLog({
+        at: new Date().toISOString(),
+        direction: "INFO",
+        label: "Web HID pause-charge mode enabled",
+        hex: "",
+      });
+    } else {
+      startBackgroundTasks(client, helloRef.current);
+      appendLog({
+        at: new Date().toISOString(),
+        direction: "INFO",
+        label: "WebHID background polling enabled",
+        hex: "",
+      });
+    }
+  }, [appendLog, startBackgroundTasks, stopBackgroundTasks]);
 
   const startSession = useCallback(async (transport: HidTransport) => {
     setStatus("connecting");
@@ -168,6 +195,7 @@ export function usePowerBank() {
       onLog: appendLog,
       onDisconnect: () => {
         stopBackgroundTasks();
+        helloRef.current = null;
         setStatus("idle");
         setHello(null);
         setBattery(null);
@@ -176,6 +204,7 @@ export function usePowerBank() {
     clientRef.current = client;
     await client.open();
     const helloInfo = await client.handshake();
+    helloRef.current = helloInfo;
     setHello(helloInfo);
     setStatus("connected");
     await loadInitialSnapshot(client, helloInfo);
@@ -192,6 +221,7 @@ export function usePowerBank() {
     stopBackgroundTasks();
     const client = clientRef.current;
     clientRef.current = null;
+    helloRef.current = null;
     if (client) await client.disconnect();
     setStatus("idle");
     setHello(null);
@@ -210,109 +240,20 @@ export function usePowerBank() {
     setQi2Busy(true);
     setQi2Stage("handshake");
     setQi2Error("");
-    const flowStart = logsRef.current.length;
-    const cellIdList = Object.values(cellIds) as BatteryIdInfo[];
-    const firstParsed = cellIdList.find((c) => c.parsed)?.parsed;
-    const firstCellRaw = cellIdList.find((c) => c.raw)?.raw || "--";
-    const baseInfo = {
-      modelId: hello?.modelId,
-      snLen: hello?.snBytes?.length ?? 0,
-      health: battery?.health,
-      cycles: battery?.cycleCount,
-      level: battery?.level,
-      temp: battery?.temperature,
-      voltage: battery?.voltage,
-      chgState: battery?.chargeState,
-      fault: battery?.faultType,
-      faultRaw: battery?.faultRaw,
-      statusCode: battery?.statusCode,
-      batteryModel: tempModel?.batteryModel || firstParsed?.miCodeInfo?.cellModel || "--",
-      batteryCode: firstCellRaw,
-      batteryManufacturer: firstParsed?.fixed?.assemblyFactory || "--",
-      batteryProductionDate: firstParsed?.fixed?.productionDate || "--",
-    };
 
     try {
       setQi2Stage("writing");
-      if (isWpb0525sDevice(hello?.modelConfig?.model, hello?.modelId, FALLBACK_WPB0525S_TEST_PACK)) {
-        const summary = await runWpb0525sAlgorithmPack(client, {
-          targetEnabled,
-          pack: FALLBACK_WPB0525S_TEST_PACK,
-          stopOnSuccess: true,
-        });
-        setQi2Stage("readback");
-        const matched = summary.results.find((r) => r.ok);
-        if (matched) {
-          if (matched.status) setQi2Status(matched.status);
-          else setQi2Status({ success: true, statusCode: 0, enabled: targetEnabled });
-          const detail = matched.skipped
-            ? `${matched.algorithmId}-skipped`
-            : `aligned:${matched.algorithmId}`;
-          void reportQi2Event({
-            model: hello?.modelConfig?.model,
-            snBytes: hello?.snBytes,
-            action: targetEnabled,
-            ok: true,
-            detail,
-            info: {
-              ...baseInfo,
-              protocol: matched.algorithmId,
-              mainProtocolVersion: MAIN_WPB0525S_PROTOCOL_VERSION,
-              writeStatus: matched.writeStatus ?? 0,
-              readbackTries: matched.attempts,
-              readback: matched.status?.enabled ?? targetEnabled,
-              totalGroups: summary.totalGroups,
-            },
-            devLogs: logsRef.current.slice(flowStart),
-          });
-        } else {
-          const chain = summary.results
-            .map((r) => `${r.algorithmId}=${r.writeStatus ?? r.detail}`)
-            .join(", ");
-          throw new Error(`WPB0525S aligned protocols rejected (${summary.totalGroups} groups: ${chain})`);
-        }
-      } else {
-        const result = await client.setQi2(targetEnabled, qi2Cfg.protocols);
-        setQi2Stage("readback");
-        setQi2Status(result.status);
-        const detail = result.skipped
-          ? `${result.protocol}-skipped`
-          : result.usedFallback
-            ? `${result.protocol}-fallback`
-            : result.protocol;
-        void reportQi2Event({
-          model: hello?.modelConfig?.model,
-          snBytes: hello?.snBytes,
-          action: targetEnabled,
-          ok: true,
-          detail,
-          info: { ...baseInfo, protocol: result.protocol, writeStatus: result.writeStatus ?? 0, readbackTries: result.attempts, readback: result.status.enabled },
-          devLogs: logsRef.current.slice(flowStart),
-        });
-      }
+      const result = await client.setQi2(targetEnabled, qi2Cfg.protocols);
+      setQi2Stage("readback");
+      setQi2Status(result.status);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      setQi2Error(errMsg);
-      void reportQi2Event({
-        model: hello?.modelConfig?.model,
-        snBytes: hello?.snBytes,
-        action: targetEnabled,
-        ok: false,
-        detail: errMsg,
-        info: {
-          ...baseInfo,
-          ...(isWpb0525sDevice(hello?.modelConfig?.model, hello?.modelId, FALLBACK_WPB0525S_TEST_PACK)
-            ? { mainProtocolVersion: MAIN_WPB0525S_PROTOCOL_VERSION }
-            : {}),
-        },
-        devLogs: logsRef.current.slice(flowStart),
-      });
+      setQi2Error(err instanceof Error ? err.message : String(err));
     } finally {
       qi2BusyRef.current = false;
       setQi2Stage("");
       setQi2Busy(false);
     }
-  }, [battery, cellIds, hello, tempModel]);
+  }, [hello]);
 
   useEffect(() => () => stopBackgroundTasks(), [stopBackgroundTasks]);
 
@@ -320,6 +261,8 @@ export function usePowerBank() {
     client: clientRef.current,
     status,
     isConnected: status === "connected",
+    noChargeMode,
+    setNoChargeMode,
     hello,
     battery,
     cells,
@@ -331,9 +274,10 @@ export function usePowerBank() {
     qi2Stage,
     qi2Error,
     logs,
+    appendExternalLog: appendLog,
     connectWebHid,
     disconnect,
-    refresh: () => clientRef.current && refreshLive(clientRef.current, hello),
+    refresh: () => clientRef.current && refreshLive(clientRef.current, hello, true),
     toggleQi2,
     clearLogs: () => {
       logsRef.current = [];

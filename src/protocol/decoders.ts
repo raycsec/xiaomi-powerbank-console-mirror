@@ -120,7 +120,6 @@ export function decodeBatteryInfo(payload: Uint8Array): BatteryInfo {
   };
 }
 
-// 0x12 official layout: status(1B) + N * 5B (tempC:int8, voltageMV:int16LE, currentMA:int16LE), optional 1 trailing byte
 export function decodeCellStatus(payload: Uint8Array): CellStatus[] {
   if (!payload || payload.length < 6) return [];
   const dataLen = (payload.length - 1) % 5 === 0 ? payload.length - 1 : payload.length - 2;
@@ -143,7 +142,6 @@ export function decodeCellStatus(payload: Uint8Array): CellStatus[] {
   return cells;
 }
 
-// 0x13 official layout: status(1B) + N * 8B (ts:u32LE, cellId:u8, faultState:u8, value:u16LE)
 export function decodeHistoryBatch(payload: Uint8Array, historyMinTimestamp = 0): HistoryEntry[] {
   if (!payload || payload.length < 9) return [];
   const count = Math.floor((payload.length - 1) / 8);
@@ -195,7 +193,6 @@ export function decodeBatteryId(payload: Uint8Array): BatteryIdInfo {
   return { index, raw, parsed: parseBatteryIdString(raw) };
 }
 
-// 0x18 official layout: status(1B) + highTemp(int16LE) + lowTemp(int16LE) + cellModel(dynamic ASCII)
 export function decodeTempModel(payload: Uint8Array): TempModelInfo {
   if (!payload || payload.length < 6) {
     return { success: false, lowTemp: null, highTemp: null, batteryModel: "" };

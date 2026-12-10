@@ -3,11 +3,8 @@ import {
   handleAgree,
   handleConfirmCn,
   handleDestroyToken,
-  handleQi2Report,
-  handleQi2Stats,
   handleReportFingerprint,
   handleWpb0525sTestMeta,
-  handleWpb0525sTestReport,
   isSessionAuthorized,
 } from "./api.js";
 import { WEBHID_GATE_SCRIPT, renderConsentPage, renderErrorPage } from "./consentPage.js";
@@ -16,8 +13,12 @@ import { signHmac } from "./crypto.js";
 const STATIC_INDEX_KEY = "eco--usb-device-web/static/index.html";
 const TEST_PACK_KEY = "eco--usb-device-web/static/0525s-test-pack.js";
 const INDEX_CACHE_TTL_MS = 60_000;
+const PACK_CACHE_TTL_MS = 30_000;
+const MAX_MEM_ASSET_BYTES = 512 * 1024;
 
 const indexHtmlCache = new Map();
+const packMemoryCache = new Map();
+const immutableAssetMemoryCache = new Map();
 
 const MIME_MAP = {
   js: "application/javascript; charset=utf-8",
@@ -77,23 +78,38 @@ export function extractPreloadLinks(html) {
   return links;
 }
 
+function extractConsentPrefetchTags(html) {
+  if (!html) return "";
+  const tags = [];
+  for (const m of html.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](\/eco--usb-device-web\/static\/[^"']+)["']/gi)) {
+    tags.push(`<link rel="prefetch" href="${m[1]}" as="style" />`);
+  }
+  for (const m of html.matchAll(/<script\b[^>]*type=["']module["'][^>]*src=["'](\/eco--usb-device-web\/static\/[^"']+)["']/gi)) {
+    tags.push(`<link rel="prefetch" href="${m[1]}" as="script" />`);
+  }
+  for (const m of html.matchAll(/<link\b[^>]*rel=["']modulepreload["'][^>]*href=["'](\/eco--usb-device-web\/static\/[^"']+)["']/gi)) {
+    tags.push(`<link rel="prefetch" href="${m[1]}" as="script" />`);
+  }
+  tags.push('<link rel="prefetch" href="/0525s-test-pack.js" as="script" />');
+  return tags.join("");
+}
+
 async function loadBuiltAppHtml(url, env) {
-  const key = STATIC_INDEX_KEY;
   const source = env.XIAOMI_MIRROR || env.ASSETS || null;
-  const cached = indexHtmlCache.get(key);
+  const cached = indexHtmlCache.get(STATIC_INDEX_KEY);
   if (cached && cached.source === source && Date.now() - cached.at < INDEX_CACHE_TTL_MS) {
     return cached.html;
   }
   let html = null;
   if (env.XIAOMI_MIRROR) {
-    const obj = await env.XIAOMI_MIRROR.get(key);
+    const obj = await env.XIAOMI_MIRROR.get(STATIC_INDEX_KEY);
     if (obj) html = typeof obj.text === "function" ? await obj.text() : await new Response(obj.body).text();
   }
   if (!html && env.ASSETS && typeof env.ASSETS.fetch === "function") {
-    const res = await env.ASSETS.fetch(new URL(`/${key}`, url));
+    const res = await env.ASSETS.fetch(new URL(`/${STATIC_INDEX_KEY}`, url));
     if (res.ok) html = await res.text();
   }
-  if (html) indexHtmlCache.set(key, { html, at: Date.now(), source });
+  if (html) indexHtmlCache.set(STATIC_INDEX_KEY, { html, at: Date.now(), source });
   return html;
 }
 
@@ -112,20 +128,36 @@ async function serveTestPackJs(request, url, env) {
     }),
   );
 
+  const source = env.XIAOMI_MIRROR || env.ASSETS || null;
+  const mem = packMemoryCache.get(TEST_PACK_KEY);
+  if (mem && mem.source === source && Date.now() - mem.at < PACK_CACHE_TTL_MS) {
+    if (mem.etag) {
+      noCacheHeaders.set("etag", mem.etag);
+      if (request.headers.get("if-none-match") === mem.etag) {
+        return new Response(null, { status: 304, headers: noCacheHeaders });
+      }
+    }
+    return new Response(request.method === "HEAD" ? null : mem.bytes, {
+      status: 200,
+      headers: noCacheHeaders,
+    });
+  }
+
   if (env.XIAOMI_MIRROR) {
     const obj =
       (await env.XIAOMI_MIRROR.get(TEST_PACK_KEY)) ||
       (await env.XIAOMI_MIRROR.get("0525s-test-pack.js"));
     if (obj) {
       const etag = obj.httpEtag || (obj.etag ? `"${obj.etag}"` : undefined);
+      const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
+      packMemoryCache.set(TEST_PACK_KEY, { source, at: Date.now(), etag, bytes });
       if (etag) {
+        noCacheHeaders.set("etag", etag);
         if (request.headers.get("if-none-match") === etag) {
-          noCacheHeaders.set("etag", etag);
           return new Response(null, { status: 304, headers: noCacheHeaders });
         }
-        noCacheHeaders.set("etag", etag);
       }
-      return new Response(request.method === "HEAD" ? null : obj.body, {
+      return new Response(request.method === "HEAD" ? null : bytes, {
         status: 200,
         headers: noCacheHeaders,
       });
@@ -149,7 +181,7 @@ async function serveTestPackJs(request, url, env) {
 }
 
 async function serveStaticAsset(request, url, env, ctx) {
-  if (url.pathname.endsWith(".html") || false) {
+  if (url.pathname.endsWith(".html")) {
     return new Response("Not Found", { status: 404, headers: applySecurityHeaders(new Headers()) });
   }
   if (url.pathname === `/${TEST_PACK_KEY}`) {
@@ -169,6 +201,26 @@ async function serveStaticAsset(request, url, env, ctx) {
     }
   }
 
+  const memEntry = immutableAssetMemoryCache.get(url.pathname);
+  if (memEntry && memEntry.source === env.XIAOMI_MIRROR && (request.method === "GET" || request.method === "HEAD")) {
+    if (request.headers.get("if-none-match") === memEntry.etag) {
+      return new Response(null, {
+        status: 304,
+        headers: applySecurityHeaders(new Headers({ etag: memEntry.etag, "cache-control": "public, max-age=31536000, immutable" })),
+      });
+    }
+    const h = new Headers({
+      "cache-control": "public, max-age=31536000, immutable",
+      etag: memEntry.etag,
+      vary: "Accept-Encoding",
+    });
+    if (memEntry.contentType) h.set("content-type", memEntry.contentType);
+    return new Response(request.method === "HEAD" ? null : memEntry.bytes, {
+      status: 200,
+      headers: applySecurityHeaders(h),
+    });
+  }
+
   if (env.XIAOMI_MIRROR) {
     const obj = await env.XIAOMI_MIRROR.get(url.pathname.slice(1));
     if (obj) {
@@ -180,13 +232,24 @@ async function serveStaticAsset(request, url, env, ctx) {
           headers: applySecurityHeaders(new Headers({ etag, "cache-control": "public, max-age=31536000, immutable" })),
         });
       }
+      const contentType = ext && MIME_MAP[ext] ? MIME_MAP[ext] : "";
+      const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
+      if (bytes.byteLength <= MAX_MEM_ASSET_BYTES) {
+        if (immutableAssetMemoryCache.size >= 32) immutableAssetMemoryCache.clear();
+        immutableAssetMemoryCache.set(url.pathname, {
+          source: env.XIAOMI_MIRROR,
+          etag,
+          contentType,
+          bytes,
+        });
+      }
       const h = new Headers({
         "cache-control": "public, max-age=31536000, immutable",
         etag,
         vary: "Accept-Encoding",
       });
-      if (ext && MIME_MAP[ext]) h.set("content-type", MIME_MAP[ext]);
-      const resp = new Response(request.method === "HEAD" ? null : obj.body, {
+      if (contentType) h.set("content-type", contentType);
+      const resp = new Response(request.method === "HEAD" ? null : bytes, {
         status: 200,
         headers: applySecurityHeaders(h),
       });
@@ -218,7 +281,7 @@ export default {
       return Response.redirect(`https://${url.host}${url.pathname}${url.search}`, 301);
     }
 
-        const scriptNonce = crypto.randomUUID().replace(/-/g, "");
+    const scriptNonce = crypto.randomUUID().replace(/-/g, "");
     const authSecret = env.SECRET_KEY || "dev-secret-change-in-production";
     const agreeSecret = env.AGREE_SECRET_KEY || "dev-agree-secret-change-in-production";
     const isCN = request.cf?.country === "CN";
@@ -246,7 +309,7 @@ export default {
       return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>', { headers: h });
     }
 
-    if (url.pathname.startsWith("/eco--usb-device-web/") || false) {
+    if (url.pathname.startsWith("/eco--usb-device-web/")) {
       return serveStaticAsset(request, url, env, ctx);
     }
 
@@ -257,17 +320,8 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/destroy-token") {
       return handleDestroyToken(request, env, authSecret, applySecurityHeaders(new Headers({ "cache-control": "no-store" })));
     }
-    if (request.method === "GET" && url.pathname === "/api/qi2-stats") {
-      return handleQi2Stats(url, env, jsonHeaders);
-    }
-    if (request.method === "POST" && url.pathname === "/api/qi2-report") {
-      return handleQi2Report(request, env, authSecret, agreeSecret, jsonHeaders);
-    }
     if (request.method === "GET" && url.pathname === "/api/0525s-test/meta") {
       return handleWpb0525sTestMeta(env, jsonHeaders);
-    }
-    if (request.method === "POST" && url.pathname === "/api/0525s-test/report") {
-      return handleWpb0525sTestReport(request, env, authSecret, agreeSecret, jsonHeaders);
     }
     if (request.method === "POST" && url.pathname === "/api/report-fingerprint") {
       return handleReportFingerprint(request, authSecret, isCN, jsonHeaders);
@@ -301,11 +355,13 @@ export default {
       : await isSessionAuthorized(request, env, authSecret, agreeSecret);
 
     if (!authorized) {
+      const previewHtml = await loadBuiltAppHtml(url, env).catch(() => null);
       const csrfToken = crypto.randomUUID().replace(/-/g, "");
       const challenge = crypto.randomUUID().replace(/-/g, "");
       const pageToken = crypto.randomUUID().replace(/-/g, "");
-      const challengeSig = await signHmac(challenge, authSecret);
+      const sig = await signHmac(challenge, authSecret);
       const uniqueId = crypto.randomUUID();
+      const prefetchTags = extractConsentPrefetchTags(previewHtml);
 
       const h = applySecurityHeaders(new Headers({
         "content-type": "text/html;charset=UTF-8",
@@ -313,10 +369,10 @@ export default {
       }), scriptNonce);
       h.append("Set-Cookie", `c_t=${csrfToken}; Path=/; HttpOnly; SameSite=Lax; Secure`);
       h.append("Set-Cookie", `ch_t=${challenge}; Path=/; HttpOnly; SameSite=Lax; Secure`);
-      h.append("Set-Cookie", `ch_s=${challengeSig}; Path=/; HttpOnly; SameSite=Lax; Secure`);
+      h.append("Set-Cookie", `ch_s=${sig}; Path=/; HttpOnly; SameSite=Lax; Secure`);
       h.append("Set-Cookie", `pt_m=${pageToken}; Path=/; HttpOnly; SameSite=Lax; Secure`);
       return new Response(
-        renderConsentPage({ scriptNonce, csrfToken, challenge, challengeSig, pageToken, uniqueId, isCN }),
+        renderConsentPage({ scriptNonce, csrfToken, challenge, challengeSig: sig, pageToken, uniqueId, isCN, prefetchTags }),
         { status: 200, headers: h },
       );
     }
@@ -333,12 +389,12 @@ export default {
     }
 
     if (devMode) {
-      const entry = "/src/main.tsx";
-      const devHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>小米移动电源详情</title><script src="/0525s-test-pack.js" data-wpb0525s-pack="1"></script></head><body><div id="root"></div><script type="module" src="${entry}"></script></body></html>`;
+      const devHtml = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>小米移动电源详情</title><script defer src="/0525s-test-pack.js" data-wpb0525s-pack="1"></script></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>`;
       return new Response(injectGateAndNonce(devHtml, scriptNonce), { status: 200, headers: h });
-    }    const expectedKey = STATIC_INDEX_KEY;
+    }
+
     return new Response(
-      `Frontend build not found in R2 (${expectedKey}).`,
+      `Frontend build not found in R2 (${STATIC_INDEX_KEY}).`,
       { status: 503, headers: applySecurityHeaders(new Headers({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" })) },
     );
   },

@@ -194,7 +194,6 @@ export class MockHidTransport implements HidTransport {
       }
 
       case CMD.GET_CELL_STATUS: {
-        // 0x12: status(1B) + 2 cells * 5B (tempC:int8, voltageMV:int16LE, currentMA:int16LE)
         const p = new Uint8Array(1 + 10);
         const dv = new DataView(p.buffer);
         p[0] = 0;
@@ -236,12 +235,10 @@ export class MockHidTransport implements HidTransport {
         const p = new Uint8Array(1 + 16);
         const dv = new DataView(p.buffer);
         p[0] = 0;
-        // Record 1: charging high temp 56°C at UTC+8 timestamp
         dv.setUint32(1, 1775000000 + 28800, true);
         p[5] = 1;
         p[6] = 64 | 3;
         dv.setUint16(7, 56, true);
-        // Record 2: cell 2 overvoltage 4450mV -> 4.45 V
         dv.setUint32(9, 1770000000 + 28800, true);
         p[13] = 2;
         p[14] = 0 | 1;

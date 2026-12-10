@@ -1,5 +1,4 @@
 import type { CellStatus, HistoryEntry } from "../types/domain.js";
-import type { LabSlotComponent } from "../App.js";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { useI18n } from "../context/I18nContext.js";
@@ -11,7 +10,7 @@ import Qi2Card from "./Qi2Card.js";
 
 const HISTORY_PAGE_SIZE = 5;
 
-export default function DevicePanel({ labSlot: LabSlot = null }: { labSlot?: LabSlotComponent | null }) {
+export default function DevicePanel() {
   const { t, lang } = useI18n();
   const pb = usePowerBank();
   const [historyPage, setHistoryPage] = useState(1);
@@ -27,6 +26,9 @@ export default function DevicePanel({ labSlot: LabSlot = null }: { labSlot?: Lab
   const totalHistoryPages = Math.max(1, Math.ceil(pb.history.length / HISTORY_PAGE_SIZE));
   const safePage = Math.min(historyPage, totalHistoryPages);
   const pagedHistory = pb.history.slice((safePage - 1) * HISTORY_PAGE_SIZE, safePage * HISTORY_PAGE_SIZE);
+
+  const liveChargeState = pb.battery?.chargeState ?? pb.hello?.chargeState ?? 0;
+  const isNoChargeUsbState = liveChargeState === 0;
 
   if (!pb.isConnected) {
     return (
@@ -53,10 +55,30 @@ export default function DevicePanel({ labSlot: LabSlot = null }: { labSlot?: Lab
               <div className="step-desc">{t("how_step3_desc")}</div>
             </div>
           </div>
-          <div style={{ marginTop: 18 }}>
+          <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <button type="button" className="ui-btn ui-btn--primary" onClick={pb.connectWebHid}>
               {t("connect_button")}
             </button>
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 13,
+                color: "var(--text-secondary)",
+                cursor: "pointer",
+                userSelect: "none",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={pb.noChargeMode}
+                onChange={(e) => pb.setNoChargeMode(e.target.checked)}
+              />
+              <span>
+                {t("webhid_mode_label")}：{pb.noChargeMode ? t("webhid_mode_on") : t("webhid_mode_off")}
+              </span>
+            </label>
           </div>
         </div>
       </div>
@@ -74,9 +96,14 @@ export default function DevicePanel({ labSlot: LabSlot = null }: { labSlot?: Lab
               {modelCfg?.connection && modelCfg.connection !== "--" ? ` · ${modelCfg.connection}` : ""}
             </div>
           </div>
-          <button type="button" className="ui-btn ui-btn--danger-outline ui-btn--sm" onClick={pb.disconnect}>
-            {t("disconnect_button")}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button type="button" className="ui-btn ui-btn--neutral ui-btn--sm" onClick={() => { void pb.refresh(); }}>
+              {t("refresh_button")}
+            </button>
+            <button type="button" className="ui-btn ui-btn--danger-outline ui-btn--sm" onClick={pb.disconnect}>
+              {t("disconnect_button")}
+            </button>
+          </div>
         </div>
 
         <div className="kpi-grid">
@@ -121,7 +148,25 @@ export default function DevicePanel({ labSlot: LabSlot = null }: { labSlot?: Lab
           </div>
           <div className="kv-row">
             <span className="kv-label">{t("field_charge_state")}</span>
-            <span className="kv-value">{t(CHARGE_STATE_KEYS[pb.battery?.chargeState ?? 3])}</span>
+            <span className="kv-value" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span>{t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")}</span>
+              <span className={`pill ${isNoChargeUsbState ? "pill--green" : "pill--amber"}`}>
+                {isNoChargeUsbState ? t("webhid_usb_ok") : t("webhid_usb_warn")}
+              </span>
+            </span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-label">{t("webhid_mode_label")}</span>
+            <span className="kv-value">
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={pb.noChargeMode}
+                  onChange={(e) => pb.setNoChargeMode(e.target.checked)}
+                />
+                <span>{pb.noChargeMode ? t("webhid_mode_on") : t("webhid_mode_off")}</span>
+              </label>
+            </span>
           </div>
           <div className="kv-row">
             <span className="kv-label">{t("field_fault_status")}</span>
@@ -148,16 +193,14 @@ export default function DevicePanel({ labSlot: LabSlot = null }: { labSlot?: Lab
         <Qi2Card
           modelConfig={modelCfg}
           qi2Status={pb.qi2Status}
+          chargeState={liveChargeState}
+          noChargeMode={pb.noChargeMode}
           busy={pb.qi2Busy}
           stage={pb.qi2Stage}
           error={pb.qi2Error}
           onToggle={pb.toggleQi2}
         />
       )}
-
-      {LabSlot ? (
-        <LabSlot client={pb.client} currentCycles={pb.battery?.cycleCount} onApplied={() => { void pb.refresh(); }} />
-      ) : null}
 
       <div className="card">
         <div className="card-head-row" style={{ marginBottom: 12 }}>

@@ -11,7 +11,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
     capabilities: {
-      qi2: { mode: "enabled", protocols: ["legacy", "encrypted", "encrypted-compat"], allowDisable: true },
+      qi2: { mode: "enabled", protocols: ["legacy", "encrypted"], allowDisable: true },
       supportsTempModelQuery: false,
       historyMinTimestamp: 0,
     },
@@ -25,7 +25,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
     capabilities: {
-      qi2: { mode: "enabled", protocols: ["legacy", "encrypted", "encrypted-compat"], allowDisable: true },
+      qi2: { mode: "enabled", protocols: ["legacy", "encrypted"], allowDisable: true },
       supportsTempModelQuery: true,
       historyMinTimestamp: 0,
     },
@@ -39,7 +39,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
     capabilities: {
-      qi2: { mode: "enabled", protocols: ["encrypted", "encrypted-compat", "legacy"], allowDisable: true },
+      qi2: { mode: "enabled", protocols: ["encrypted"], allowDisable: true },
       supportsTempModelQuery: true,
       historyMinTimestamp: 0,
     },
@@ -53,7 +53,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
     capabilities: {
-      qi2: { mode: "experimental", protocols: ["encrypted-compat", "encrypted", "legacy"], allowDisable: true },
+      qi2: { mode: "enabled", protocols: ["encrypted"], allowDisable: true },
       supportsTempModelQuery: false,
       historyMinTimestamp: 0,
     },
@@ -81,7 +81,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
     capabilities: {
-      qi2: { mode: "experimental", protocols: ["encrypted", "encrypted-compat", "legacy"], allowDisable: true },
+      qi2: { mode: "experimental", protocols: ["encrypted", "legacy"], allowDisable: true },
       supportsTempModelQuery: false,
       historyMinTimestamp: 0,
     },
@@ -283,7 +283,7 @@ export function createUnknownModelConfig(
     tempRange: DEFAULT_TEMP_RANGE,
     isUnknown: true,
     capabilities: {
-      qi2: { mode: "experimental", protocols: ["encrypted", "encrypted-compat", "legacy"], allowDisable: true },
+      qi2: { mode: "experimental", protocols: ["encrypted", "legacy"], allowDisable: true },
       supportsTempModelQuery: (modelId ?? 0) > 14,
       historyMinTimestamp: 0,
     },

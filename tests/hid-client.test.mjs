@@ -5,15 +5,20 @@ import assert from "node:assert/strict";
 import { HidClient } from "../src/hid/HidClient.js";
 import { MockHidTransport } from "../src/hid/MockHidTransport.js";
 import { resolveModelConfig } from "../src/config/models.js";
+import { buildCommandFrame, bytesToHex } from "../src/protocol/codec.js";
+import { CMD } from "../src/protocol/constants.js";
+import { buildEncryptedQi2Payload } from "../src/protocol/qi2Crypto.js";
 
-test("Full HID read flow: handshake, battery, cells, IDs, tempModel, history, heartbeat, disconnect", async () => {
+test("Full HID read flow: handshake caches qi2Session, heartbeat preserves session timestamp, disconnect clears session", async () => {
   const transport = new MockHidTransport({ modelId: 16 });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
 
   const hello = await client.handshake();
   assert.equal(hello.isEcho, false);
   assert.equal(hello.modelConfig.model, "WPB1026S");
+  assert.ok(client.qi2Session);
+  const initialTs = client.qi2Session.timestamp;
 
   const batt = await client.getBatteryInfo();
   assert.equal(batt.level, 86);
@@ -35,100 +40,265 @@ test("Full HID read flow: handshake, battery, cells, IDs, tempModel, history, he
   assert.equal(history.length, 2);
 
   await client.sendHeartbeat();
+  assert.equal(transport.state.lastHelloTimestamp, initialTs);
+
   await client.disconnect();
   assert.equal(transport.opened, false);
+  assert.equal(client.qi2Session, null);
+});
+
+test("Per-model protocol configuration: WPB0525S & WPB1026S reuse encrypted, WPB1025S keeps legacy + encrypted", () => {
+  const m0525 = resolveModelConfig(10);
+  assert.equal(m0525.capabilities.qi2.mode, "enabled");
+  assert.deepEqual(m0525.capabilities.qi2.protocols, ["encrypted"]);
+
+  const m1026 = resolveModelConfig(16);
+  assert.equal(m1026.capabilities.qi2.mode, "enabled");
+  assert.deepEqual(m1026.capabilities.qi2.protocols, ["encrypted"]);
+
+  const m1025a = resolveModelConfig(9);
+  assert.equal(m1025a.capabilities.qi2.mode, "enabled");
+  assert.deepEqual(m1025a.capabilities.qi2.protocols, ["legacy", "encrypted"]);
+
+  const m1025b = resolveModelConfig(19);
+  assert.equal(m1025b.capabilities.qi2.mode, "enabled");
+  assert.deepEqual(m1025b.capabilities.qi2.protocols, ["legacy", "encrypted"]);
+
+  const m1025c = resolveModelConfig(12);
+  assert.equal(m1025c.capabilities.qi2.mode, "experimental");
+  assert.deepEqual(m1025c.capabilities.qi2.protocols, ["encrypted", "legacy"]);
+});
+
+test("Deterministic 0xE6 vectors verify WPB0525S, WPB1026S and WPB1025S share identical AES-128-CCM algorithm", async () => {
+  const sn0525 = new Uint8Array(24);
+  sn0525.set(new TextEncoder().encode("TEST0525S00000001234"), 0);
+  const p0525 = await buildEncryptedQi2Payload({
+    snBytes: sn0525,
+    timestamp: 1796930513,
+    health: 100,
+    cycles: 5,
+    enabled: true,
+  });
+  const frame0525 = buildCommandFrame(CMD.SET_QI2_ENCRYPTED, p0525);
+  assert.equal(bytesToHex(frame0525, true), "A5 E6 09 26 44 C4 45 D8 41 27 11 73 7A");
+
+  const sn1026 = new TextEncoder().encode("TEST1026S00000005678");
+  const p1026 = await buildEncryptedQi2Payload({
+    snBytes: sn1026,
+    timestamp: 0x6b03fc13,
+    health: 100,
+    cycles: 0,
+    enabled: true,
+  });
+  assert.equal(bytesToHex(p1026, true), "4A D8 FA 05 F5 B6 DC E9 DC");
+
+  const sn1025 = new Uint8Array(20).fill(0xff);
+  const p1025 = await buildEncryptedQi2Payload({
+    snBytes: sn1025,
+    timestamp: 0x6b038237,
+    health: 100,
+    cycles: 0,
+    enabled: false,
+  });
+  assert.equal(bytesToHex(p1025, true), "35 53 00 46 17 B9 34 20 83");
+});
+
+test("WPB0525S firmware locking session key to initial Hello timestamp succeeds across enable & disable with zero extra Hellos", async () => {
+  let qi2Enabled = false;
+  let firstHelloTs = null;
+  let helloCount = 0;
+  const sn24 = new Uint8Array(24);
+  sn24.set(new TextEncoder().encode("TEST0525S00000001234"), 0);
+  const handlers = new Set();
+
+  const strictWpb0525sTransport = {
+    kind: "demo",
+    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
+    async open() {},
+    async close() {},
+    onInputReport(fn) {
+      handlers.add(fn);
+      return () => handlers.delete(fn);
+    },
+    onDisconnect() {
+      return () => {};
+    },
+    async send(frame) {
+      const cmd = frame[1];
+      const emit = (respCmd, payload) => {
+        const resp = buildCommandFrame(respCmd, payload);
+        for (const fn of handlers) fn(resp);
+      };
+      if (cmd === CMD.HELLO) {
+        helloCount += 1;
+        const rxTs = new DataView(frame.buffer, frame.byteOffset + 3, 4).getUint32(0, true);
+        if (firstHelloTs === null) {
+          firstHelloTs = rxTs;
+        }
+        const p = new Uint8Array(27);
+        p[0] = 10;
+        p[1] = 0;
+        p.set(sn24, 2);
+        p[26] = 0;
+        emit(0x10, p);
+      } else if (cmd === CMD.GET_QI2_STATUS) {
+        emit(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0]));
+      } else if (cmd === CMD.GET_BATTERY_INFO) {
+        const p = new Uint8Array(18);
+        p[0] = 0;
+        p[1] = 1;
+        p[2] = 5;
+        p[3] = 0;
+        p[4] = 100;
+        p[5] = 0;
+        p[11] = 0x11;
+        p[12] = 85;
+        p[13] = 24;
+        p[14] = 0x6d;
+        p[15] = 0x0f;
+        emit(0x11, p);
+      } else if (cmd === CMD.SET_QI2_LEGACY) {
+        emit(0x16, new Uint8Array([1]));
+      } else if (cmd === CMD.SET_QI2_ENCRYPTED) {
+        const sent = frame.slice(3, 3 + frame[2]);
+        for (const target of [true, false]) {
+          const expected = await buildEncryptedQi2Payload({
+            snBytes: sn24,
+            timestamp: firstHelloTs,
+            health: 100,
+            cycles: 5,
+            enabled: target,
+          });
+          if (sent.length === expected.length && sent.every((b, i) => b === expected[i])) {
+            qi2Enabled = target;
+            emit(0xf6, new Uint8Array([0]));
+            return;
+          }
+        }
+        emit(0xf6, new Uint8Array([1]));
+      }
+    },
+  };
+
+  const client = new HidClient(strictWpb0525sTransport, { consoleLog: false });
+  await client.open();
+  const hello = await client.handshake();
+  assert.equal(helloCount, 1);
+  assert.equal(hello.chargeState, 0);
+
+  const onRes = await client.setQi2(true, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 0,
+  });
+  assert.equal(onRes.protocol, "encrypted");
+  assert.equal(onRes.usedFallback, false);
+  assert.equal(onRes.status.enabled, true);
+  assert.equal(helloCount, 1);
+
+  const offRes = await client.setQi2(false, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 0,
+  });
+  assert.equal(offRes.protocol, "encrypted");
+  assert.equal(offRes.status.enabled, false);
+  assert.equal(helloCount, 1);
+
+  await client.close();
 });
 
 test("WPB1026S Qi2.2 encrypted enable & disable with delayed read-back polling", async () => {
   const transport = new MockHidTransport({ modelId: 16, readbackDelayReads: 2 });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
   const hello = await client.handshake();
-  assert.deepEqual(hello.modelConfig.capabilities.qi2.protocols, ["encrypted", "encrypted-compat", "legacy"]);
+  assert.deepEqual(hello.modelConfig.capabilities.qi2.protocols, ["encrypted"]);
 
-  const onRes = await client.setQi2(true, hello.modelConfig.capabilities.qi2.protocols, { readbackIntervalMs: 5 });
+  const onRes = await client.setQi2(true, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 5,
+  });
   assert.equal(onRes.protocol, "encrypted");
   assert.equal(onRes.usedFallback, false);
   assert.equal(onRes.attempts, 3);
   assert.equal(onRes.status.enabled, true);
 
-  const offRes = await client.setQi2(false, hello.modelConfig.capabilities.qi2.protocols, { readbackIntervalMs: 5 });
+  const offRes = await client.setQi2(false, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 5,
+  });
   assert.equal(offRes.status.enabled, false);
   await client.close();
 });
 
-test("WPB1025S legacy 0x06 rejected -> automatic fallback to encrypted 0xE6 (and encrypted-compat) succeeds", async () => {
-  const transport = new MockHidTransport({
+test("WPB1025S supports both legacy 0x06 and automatic fallback to shared encrypted 0xE6 (including 0xFF raw SN)", async () => {
+  const tLegacy = new MockHidTransport({
     modelId: 9,
+    acceptLegacyQi2: true,
+    acceptEncryptedQi2: false,
+  });
+  const cLegacy = new HidClient(tLegacy, { consoleLog: false });
+  await cLegacy.open();
+  const hLegacy = await cLegacy.handshake();
+  const rLegacy = await cLegacy.setQi2(true, hLegacy.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 2,
+  });
+  assert.equal(rLegacy.protocol, "legacy");
+  assert.equal(rLegacy.usedFallback, false);
+  assert.equal(rLegacy.status.enabled, true);
+  await cLegacy.close();
+
+  const tEnc = new MockHidTransport({
+    modelId: 19,
+    snBytes: new Uint8Array(20).fill(0xff),
     acceptLegacyQi2: false,
     acceptEncryptedQi2: true,
   });
-  const client = new HidClient(transport);
-  await client.open();
-  const hello = await client.handshake();
-  assert.deepEqual(hello.modelConfig.capabilities.qi2.protocols, ["legacy", "encrypted", "encrypted-compat"]);
-
-  const res = await client.setQi2(true, hello.modelConfig.capabilities.qi2.protocols, { readbackIntervalMs: 5 });
-  assert.equal(res.protocol, "encrypted");
-  assert.equal(res.usedFallback, true);
-  assert.equal(res.status.enabled, true);
-  await client.close();
+  const cEnc = new HidClient(tEnc, { consoleLog: false });
+  await cEnc.open();
+  const hEnc = await cEnc.handshake();
+  const rEnc = await cEnc.setQi2(true, hEnc.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 2,
+  });
+  assert.equal(rEnc.protocol, "encrypted");
+  assert.equal(rEnc.usedFallback, true);
+  assert.equal(rEnc.status.enabled, true);
+  assert.equal(tEnc.sentFrames.filter((f) => f.command === CMD.HELLO).length, 1);
+  await cEnc.close();
 });
 
-test("Per-model protocol priority order: WPB0525S (compat first), WPB1026S & WPB1025 (encrypted first), WPB1025S (legacy first)", () => {
-  assert.deepEqual(resolveModelConfig(10).capabilities.qi2.protocols, ["encrypted-compat", "encrypted", "legacy"]);
-  assert.deepEqual(resolveModelConfig(16).capabilities.qi2.protocols, ["encrypted", "encrypted-compat", "legacy"]);
-  assert.deepEqual(resolveModelConfig(12).capabilities.qi2.protocols, ["encrypted", "encrypted-compat", "legacy"]);
-  assert.deepEqual(resolveModelConfig(9).capabilities.qi2.protocols, ["legacy", "encrypted", "encrypted-compat"]);
-  assert.deepEqual(resolveModelConfig(19).capabilities.qi2.protocols, ["legacy", "encrypted", "encrypted-compat"]);
-});
-
-test("WPB0525S rejects all protocols when disabled and active fault blocks encrypted enable", async () => {
+test("WPB0525S rejects cleanly when device refuses 0xE6 and active fault blocks encrypted enable", async () => {
   const tFault = new MockHidTransport({ modelId: 16, faultType: 5 });
-  const cFault = new HidClient(tFault);
+  const cFault = new HidClient(tFault, { consoleLog: false });
   await cFault.open();
-  await assert.rejects(() => cFault.setQi2(true, ["encrypted"], { readbackIntervalMs: 5 }), /active fault/);
+  await assert.rejects(() => cFault.setQi2(true, ["encrypted"], { commandDelayMs: 0, readbackIntervalMs: 2 }), /active fault/);
   await cFault.close();
 
   const t0525 = new MockHidTransport({ modelId: 10, acceptLegacyQi2: false, acceptEncryptedQi2: false });
-  const c0525 = new HidClient(t0525);
+  const c0525 = new HidClient(t0525, { consoleLog: false });
   await c0525.open();
+  await c0525.handshake();
   await assert.rejects(
     () => c0525.setQi2(true, resolveModelConfig(10).capabilities.qi2.protocols, { readbackIntervalMs: 2, commandDelayMs: 0 }),
     /rejected/,
   );
+  assert.equal(t0525.sentFrames.filter((f) => f.command === CMD.HELLO).length, 1);
+  assert.equal(t0525.sentFrames.filter((f) => f.command === CMD.SET_QI2_LEGACY).length, 0);
   await c0525.close();
 });
 
 test("0xFE echo handshake is handled gracefully without throwing", async () => {
   const transport = new MockHidTransport({ echoOnHello: true });
-  const client = new HidClient(transport);
+  const client = new HidClient(transport, { consoleLog: false });
   await client.open();
   const res = await client.handshake();
   assert.equal(res.isEcho, true);
+  assert.equal(client.qi2Session, null);
   await client.close();
 });
 
-test("WPB0525S 27B Hello (24B SN) encrypted Qi2.2 enable & disable succeeds end-to-end", async () => {
-  const t0525 = new MockHidTransport({ modelId: 10, helloPayloadLength: 27, serial: "DMPB0525S202600000012345" });
-  const c0525 = new HidClient(t0525);
-  await c0525.open();
-  const hello = await c0525.handshake();
-  assert.equal(hello.snBytes.length, 24);
-  assert.equal(hello.serialNumber, "DMPB0525S202600000012345");
-  assert.deepEqual(hello.modelConfig.capabilities.qi2.protocols, ["encrypted-compat", "encrypted", "legacy"]);
-  assert.equal(hello.modelConfig.capabilities.qi2.allowDisable, true);
-
-  const onRes = await c0525.setQi2(true, ["encrypted"], { readbackIntervalMs: 5, commandDelayMs: 0 });
-  assert.equal(onRes.protocol, "encrypted");
-  assert.equal(onRes.status.enabled, true);
-
-  const offRes = await c0525.setQi2(false, ["encrypted"], { readbackIntervalMs: 5, commandDelayMs: 0 });
-  assert.equal(offRes.status.enabled, false);
-  await c0525.close();
-});
-
-test("DevTools consoleLog emits structured TX/RX raw & decoded payloads without prose", async () => {
+test("DevTools consoleLog emits structured TX/RX raw & decoded payloads", async () => {
   const captured = [];
   const origLog = console.log;
   console.log = (...args) => captured.push(args);
@@ -151,253 +321,4 @@ test("DevTools consoleLog emits structured TX/RX raw & decoded payloads without 
   assert.equal(helloRx[1].decoded.snLen, 24);
   const battRx = rxLogs.find((a) => a[1].cmd === "0x11");
   assert.equal(battRx[1].decoded.health, 97);
-});
-
-test("HidClient re-handshakes on each 0xE6 retry (cycles=0 / raw-sn) so invalidated timestamps are refreshed", async () => {
-  const { buildCommandFrame } = await import("../src/protocol/codec.js");
-  const { buildEncryptedQi2Payload } = await import("../src/protocol/qi2Crypto.js");
-  const logs = [];
-  let qi2Enabled = false;
-  let helloCount = 0;
-  let activeTs = 0;
-  let tsInvalidated = false;
-  const snBytes = new Uint8Array([
-    ...new TextEncoder().encode("84129/EZADJF6Y3000Q6"),
-    0x00, 0x00, 0x00, 0x00,
-  ]);
-  const handlers = new Set();
-  const mockTransport = {
-    kind: "demo",
-    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
-    async open() {},
-    async close() {},
-    onInputReport(fn) { handlers.add(fn); return () => handlers.delete(fn); },
-    onDisconnect() { return () => {}; },
-    async send(frame) {
-      const cmd = frame[1];
-      const emit = (respCmd, payload) => {
-        const resp = buildCommandFrame(respCmd, payload);
-        for (const fn of handlers) fn(resp);
-      };
-      if (cmd === 0x00) {
-        helloCount += 1;
-        activeTs = new DataView(frame.buffer, frame.byteOffset + 3, 4).getUint32(0, true);
-        tsInvalidated = false;
-        const p = new Uint8Array(2 + snBytes.length + 1);
-        p[0] = 10; p[1] = 0; p.set(snBytes, 2); p[p.length - 1] = 1;
-        emit(0x10, p);
-      } else if (cmd === 0x07) {
-        emit(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0]));
-      } else if (cmd === 0x01) {
-        const p = new Uint8Array(18);
-        p[0] = 0; p[1] = 1; p[2] = 15; p[3] = 0; p[4] = 98; p[5] = 0; // cycles=15, health=98
-        p[11] = 0x11; p[12] = 100; p[13] = 23; p[14] = 0x6d; p[15] = 0x0f;
-        emit(0x11, p);
-      } else if (cmd === 0xe6) {
-        if (tsInvalidated) {
-          emit(0xf6, new Uint8Array([2]));
-          return;
-        }
-        const sent = frame.slice(3, 3 + frame[2]);
-        const expectedRaw = await buildEncryptedQi2Payload({
-          snBytes,
-          timestamp: activeTs,
-          health: 98,
-          cycles: 15,
-          enabled: true,
-          useRawSerialBytes: true,
-        });
-        const matchRaw = sent.length === expectedRaw.length && sent.every((b, i) => b === expectedRaw[i]);
-        if (matchRaw) {
-          qi2Enabled = true;
-          emit(0xf6, new Uint8Array([0]));
-        } else {
-          tsInvalidated = true;
-          emit(0xf6, new Uint8Array([1]));
-        }
-      }
-    },
-  };
-
-  const client = new HidClient(mockTransport, { onLog: (e) => logs.push(e), consoleLog: false });
-  await client.open();
-  const res = await client.setQi2(true, ["encrypted"], { commandDelayMs: 0, readbackIntervalMs: 0 });
-  assert.equal(res.protocol, "encrypted-raw-sn");
-  assert.equal(res.status.enabled, true);
-  assert.equal(helloCount, 3);
-  await client.close();
-});
-
-test("WPB0525S prioritizes encrypted-compat first (32B padded frames, 20B SN slice, cycles=0, 32B 0x07 readback) & supports disable", async () => {
-  const { buildCommandFrame } = await import("../src/protocol/codec.js");
-  const { buildEncryptedQi2Payload } = await import("../src/protocol/qi2Crypto.js");
-  const model0525 = resolveModelConfig(10);
-  assert.deepEqual(model0525.capabilities.qi2.protocols, ["encrypted-compat", "encrypted", "legacy"]);
-  assert.equal(model0525.capabilities.qi2.allowDisable, true);
-
-  let qi2Enabled = false;
-  const full24Sn = new TextEncoder().encode("84129/EZADJF6Y3000Q6ABCD");
-  const slice20Sn = full24Sn.slice(0, 20);
-  const handlers = new Set();
-  const txFrames = [];
-
-  const mockTransport = {
-    kind: "demo",
-    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
-    async open() {},
-    async close() {},
-    onInputReport(fn) { handlers.add(fn); return () => handlers.delete(fn); },
-    onDisconnect() { return () => {}; },
-    async send(frame) {
-      txFrames.push(frame);
-      if (frame.length !== 32) {
-        if (frame[1] === 0xe6) {
-          for (const fn of handlers) fn(buildCommandFrame(0xf6, new Uint8Array([1])));
-        }
-        return;
-      }
-
-      const cmd = frame[1];
-      if (cmd === 0x00) {
-        const p = new Uint8Array(27);
-        p[0] = 10; p[1] = 0; p.set(full24Sn, 2); p[26] = 1;
-        for (const fn of handlers) fn(buildCommandFrame(0x10, p));
-      } else if (cmd === 0x07) {
-        for (const fn of handlers) fn(buildCommandFrame(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0])));
-      } else if (cmd === 0x01) {
-        const p = new Uint8Array(18);
-        p[0] = 0; p[1] = 1; p[2] = 42; p[3] = 0; p[4] = 99; p[5] = 0;
-        p[11] = 0x11; p[12] = 88; p[13] = 25; p[14] = 0x6d; p[15] = 0x0f;
-        for (const fn of handlers) fn(buildCommandFrame(0x11, p));
-      } else if (cmd === 0xe6) {
-        const sent = frame.slice(3, 3 + frame[2]);
-        const baseTs = (Math.floor(Date.now() / 1000) + 8 * 3600) >>> 0;
-        let matched = false;
-        let targetState = true;
-        for (const candidateState of [true, false]) {
-          for (let dt = -2; dt <= 2; dt += 1) {
-            const expected = await buildEncryptedQi2Payload({
-              snBytes: slice20Sn,
-              timestamp: (baseTs + dt) >>> 0,
-              health: 99,
-              cycles: 0,
-              enabled: candidateState,
-              useRawSerialBytes: true,
-            });
-            if (sent.length === expected.length && sent.every((b, i) => b === expected[i])) {
-              matched = true;
-              targetState = candidateState;
-              break;
-            }
-          }
-        }
-        if (matched) {
-          qi2Enabled = targetState;
-          for (const fn of handlers) fn(buildCommandFrame(0xf6, new Uint8Array([0])));
-        } else {
-          for (const fn of handlers) fn(buildCommandFrame(0xf6, new Uint8Array([1])));
-        }
-      }
-    },
-  };
-
-  const client = new HidClient(mockTransport, { consoleLog: false });
-  await client.open();
-
-  // WPB0525S prioritizes encrypted-compat FIRST -> usedFallback is false!
-  const enableRes = await client.setQi2(true, model0525.capabilities.qi2.protocols, {
-    commandDelayMs: 0,
-    readbackIntervalMs: 0,
-  });
-  assert.equal(enableRes.usedFallback, false);
-  assert.equal(enableRes.protocol, "encrypted-compat-cycles0");
-  assert.equal(enableRes.status.enabled, true);
-  assert.equal(enableRes.diagnostics.padded32, true);
-  assert.equal(enableRes.diagnostics.snMode, "slice20-raw");
-  assert.equal(enableRes.diagnostics.cyclesEncoded, 0);
-
-  // Verify ALL sent frames in WPB0525S primary flow were 32-byte padded reports
-  assert.equal(txFrames.every((f) => f.length === 32), true);
-
-  // Disable via WPB0525S chain
-  const disableRes = await client.setQi2(false, model0525.capabilities.qi2.protocols, {
-    commandDelayMs: 0,
-    readbackIntervalMs: 0,
-  });
-  assert.equal(disableRes.usedFallback, false);
-  assert.equal(disableRes.protocol, "encrypted-compat-cycles0");
-  assert.equal(disableRes.status.enabled, false);
-  await client.close();
-});
-
-test("encrypted-compat must send full 13B Hello so firmware latches session timestamp (not empty 0x00)", async () => {
-  const { buildCommandFrame } = await import("../src/protocol/codec.js");
-  const { buildEncryptedQi2Payload } = await import("../src/protocol/qi2Crypto.js");
-  let qi2Enabled = false;
-  let latchedTs = 0; // Only updated by full 13-byte Hello (not empty 0x00)!
-  const snBytes = new Uint8Array([
-    ...new TextEncoder().encode("84130/EZADJF6XM002WW"),
-    0x00, 0x00, 0x00, 0x00,
-  ]);
-  const handlers = new Set();
-  const mockTransport = {
-    kind: "demo",
-    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
-    async open() {},
-    async close() {},
-    onInputReport(fn) { handlers.add(fn); return () => handlers.delete(fn); },
-    onDisconnect() { return () => {}; },
-    async send(frame) {
-      const cmd = frame[1];
-      const payloadLen = frame[2];
-      const emit = (respCmd, payload) => {
-        const resp = buildCommandFrame(respCmd, payload);
-        for (const fn of handlers) fn(resp);
-      };
-      if (cmd === 0x00) {
-        if (payloadLen === 13) {
-          latchedTs = new DataView(frame.buffer, frame.byteOffset + 3, 4).getUint32(0, true);
-        }
-        const p = new Uint8Array(2 + snBytes.length + 1);
-        p[0] = 10; p[1] = 0; p.set(snBytes, 2); p[p.length - 1] = 1;
-        emit(0x10, p);
-      } else if (cmd === 0x07) {
-        emit(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0]));
-      } else if (cmd === 0x01) {
-        const p = new Uint8Array(18);
-        p[0] = 0; p[1] = 1; p[2] = 2; p[3] = 0; p[4] = 100; p[5] = 0;
-        p[11] = 0x11; p[12] = 74; p[13] = 19; p[14] = 0x80; p[15] = 0x10;
-        emit(0x11, p);
-      } else if (cmd === 0xe6) {
-        if (frame.length !== 32 || latchedTs === 0) {
-          emit(0xf6, new Uint8Array([1]));
-          return;
-        }
-        const sent = frame.slice(3, 3 + payloadLen);
-        const expected = await buildEncryptedQi2Payload({
-          snBytes: snBytes.slice(0, 20),
-          timestamp: latchedTs,
-          health: 100,
-          cycles: 2,
-          enabled: true,
-          useRawSerialBytes: true,
-        });
-        const ok = sent.length === expected.length && sent.every((b, i) => b === expected[i]);
-        if (ok) {
-          qi2Enabled = true;
-          emit(0xf6, new Uint8Array([0]));
-        } else {
-          emit(0xf6, new Uint8Array([1]));
-        }
-      }
-    },
-  };
-
-  const client = new HidClient(mockTransport, { consoleLog: false });
-  await client.open();
-  const res = await client.setQi2(true, ["encrypted-compat"], { commandDelayMs: 0, readbackIntervalMs: 0 });
-  assert.equal(res.protocol, "encrypted-compat");
-  assert.equal(res.status.enabled, true);
-  assert.ok(latchedTs > 0);
-  await client.close();
 });

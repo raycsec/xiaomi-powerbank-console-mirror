@@ -3,7 +3,6 @@ import { CMD, FRAME_HEAD, MAX_HID_FRAME_SIZE } from "./constants.js";
 
 const HELLO_MAGIC = new TextEncoder().encode("xiaomi-pb");
 const BEIJING_OFFSET_SECONDS = 8 * 60 * 60;
-export const LEGACY_HID_REPORT_SIZE = 32;
 
 const CRC8_TABLE = (() => {
   const table = new Uint8Array(256);
@@ -33,14 +32,11 @@ export function bytesToHex(bytes: Uint8Array | number[], spaced = false): string
 export function buildCommandFrame(
   command: number,
   payload: Uint8Array = new Uint8Array(0),
-  padToLength = 0,
 ): Uint8Array {
   if (payload.length > MAX_HID_FRAME_SIZE - 4) {
     throw new Error(`Payload exceeds max HID frame size: ${payload.length}`);
   }
-  const exactLength = 4 + payload.length;
-  const totalLength = padToLength > exactLength ? padToLength : exactLength;
-  const frame = new Uint8Array(totalLength);
+  const frame = new Uint8Array(4 + payload.length);
   frame[0] = FRAME_HEAD;
   frame[1] = command;
   frame[2] = payload.length;
@@ -49,26 +45,18 @@ export function buildCommandFrame(
   return frame;
 }
 
-export function buildPadded32CommandFrame(
-  command: number,
-  payload: Uint8Array = new Uint8Array(0),
-): Uint8Array {
-  return buildCommandFrame(command, payload, LEGACY_HID_REPORT_SIZE);
+export function buildHelloFrameWithTimestamp(timestamp: number): Uint8Array {
+  const payload = new Uint8Array(13);
+  new DataView(payload.buffer).setUint32(0, timestamp >>> 0, true);
+  payload.set(HELLO_MAGIC, 4);
+  return buildCommandFrame(CMD.HELLO, payload);
 }
 
 export function buildHelloFrame(
   nowMs = Date.now(),
-  padToLength = 0,
 ): { frame: Uint8Array; timestamp: number } {
   const timestamp = (Math.floor(nowMs / 1000) + BEIJING_OFFSET_SECONDS) >>> 0;
-  const payload = new Uint8Array(13);
-  new DataView(payload.buffer).setUint32(0, timestamp, true);
-  payload.set(HELLO_MAGIC, 4);
-  return { frame: buildCommandFrame(CMD.HELLO, payload, padToLength), timestamp };
-}
-
-export function buildPadded32HelloFrame(nowMs = Date.now()): { frame: Uint8Array; timestamp: number } {
-  return buildHelloFrame(nowMs, LEGACY_HID_REPORT_SIZE);
+  return { frame: buildHelloFrameWithTimestamp(timestamp), timestamp };
 }
 
 export function parseFrame(rawBytes: Uint8Array): ParsedFrame | null {

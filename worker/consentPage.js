@@ -5,7 +5,7 @@ export const WEBHID_GATE_SCRIPT = `(function(){
     window.__mieco_env_blocked = true;
     var draw = function(){
       try{
-        document.body.innerHTML = '<div style="position:fixed;inset:0;background:#f7f8fa;display:flex;align-items:center;justify-content:center;z-index:2147483647;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;">'
+        document.body.innerHTML = '<div style="position:fixed;inset:0;background:#f7f8fa;display:flex;align-items:center;justify-content:center;z-index:2147483647;font-family:-apple-system,BlinkMacSystemFont,PingFang SC,HarmonyOS Sans SC,MiSans,Microsoft YaHei,Segoe UI,sans-serif;">'
           + '<div style="max-width:440px;width:90%;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:32px 28px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,0.06);">'
           + '<div style="display:inline-block;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:600;margin-bottom:14px;">WebHID Unavailable</div>'
           + '<h1 style="font-size:20px;font-weight:700;color:#111827;margin:0 0 10px;">当前浏览器不支持 WebHID</h1>'
@@ -27,11 +27,12 @@ export function renderErrorPage({ pathname, scriptNonce }) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="renderer" content="webkit" />
   <meta name="theme-color" content="#ef4444" />
   <title>校验失败</title>
   <script nonce="${scriptNonce}">${WEBHID_GATE_SCRIPT}</script>
 </head>
-<body style="margin:0;display:flex;justify-content:center;align-items:center;height:100vh;background:rgba(0,0,0,0.85);backdrop-filter:blur(5px);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;">
+<body style="margin:0;display:flex;justify-content:center;align-items:center;height:100vh;background:rgba(0,0,0,0.85);backdrop-filter:blur(5px);font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','HarmonyOS Sans SC','MiSans','Microsoft YaHei',sans-serif;">
   <div style="background:#fff;padding:30px;border-radius:12px;text-align:center;max-width:400px;width:90%;box-shadow:0 4px 20px rgba(0,0,0,0.3);">
     <svg style="width:64px;height:64px;color:#ef4444;margin:0 auto 16px;display:block;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
@@ -44,19 +45,30 @@ export function renderErrorPage({ pathname, scriptNonce }) {
 </html>`;
 }
 
-export function renderConsentPage({ scriptNonce, csrfToken, challenge, challengeSig, pageToken, uniqueId, isCN }) {
+export function renderConsentPage({
+  scriptNonce,
+  csrfToken,
+  challenge,
+  challengeSig,
+  pageToken,
+  uniqueId,
+  isCN,
+  prefetchTags = "",
+}) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="renderer" content="webkit" />
   <title>知情同意书</title>
+  ${prefetchTags}
   <script nonce="${scriptNonce}">${WEBHID_GATE_SCRIPT}</script>
 </head>
-<body style="margin:0;display:flex;justify-content:center;align-items:center;height:100vh;background:rgba(0,0,0,0.85);backdrop-filter:blur(5px);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;">
+<body style="margin:0;display:flex;justify-content:center;align-items:center;height:100vh;background:rgba(0,0,0,0.85);backdrop-filter:blur(5px);font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','HarmonyOS Sans SC','MiSans','Microsoft YaHei',sans-serif;">
   <div id="cn-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.9);z-index:9999;display:none;justify-content:center;align-items:center;">
     <div style="background:#fff;padding:30px;border-radius:12px;max-width:400px;width:90%;text-align:center;">
-      <h2 style="color:#dc2626;margin-top:0;">⚠️ 地域限制提醒</h2>
+      <h2 style="color:#dc2626;margin-top:0;">地域限制提醒</h2>
       <p style="color:#374151;font-size:14px;line-height:1.6;text-align:left;">
         检测到您可能处于中国大陆地区。<br><br>
         qi2.2功能在中国大陆境内<strong style="color:#ea580c;font-size:17px;font-weight:900;">不被允许</strong>使用，如果开启可能影响航空器安全。<br><br>
@@ -146,10 +158,9 @@ export function renderConsentPage({ scriptNonce, csrfToken, challenge, challenge
 
       if (!window.crypto?.subtle) { window.location.href = "?error=1"; return; }
 
-      const sha256Hex = async (text) => {
-        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-      };
+      const enc = new TextEncoder();
+      const bytesToHex = (u8) => Array.from(u8).map((b) => b.toString(16).padStart(2, "0")).join("");
+      const sha256Hex = async (text) => bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text))));
 
       try {
         const csrf = document.getElementById("c_m").value;
@@ -159,13 +170,27 @@ export function renderConsentPage({ scriptNonce, csrfToken, challenge, challenge
 
         let nonce = 0;
         let sig = "";
-        while (true) {
-          sig = await sha256Hex(ch + nonce + chSig);
-          if (sig.startsWith("0000")) break;
-          nonce += 1;
-          if (nonce % 200 === 0) {
-            btnAgree.innerText = "计算安全证明中... (" + nonce + ")";
-            await new Promise((r) => setTimeout(r, 0));
+        const BATCH = 32;
+        while (!sig) {
+          const tasks = [];
+          for (let i = 0; i < BATCH; i += 1) {
+            tasks.push(crypto.subtle.digest("SHA-256", enc.encode(ch + (nonce + i) + chSig)));
+          }
+          const digests = await Promise.all(tasks);
+          for (let i = 0; i < BATCH; i += 1) {
+            const u8 = new Uint8Array(digests[i]);
+            if (u8[0] === 0 && u8[1] === 0) {
+              nonce = nonce + i;
+              sig = bytesToHex(u8);
+              break;
+            }
+          }
+          if (!sig) {
+            nonce += BATCH;
+            if (nonce % 512 === 0) {
+              btnAgree.innerText = "计算安全证明中... (" + nonce + ")";
+              await new Promise((r) => setTimeout(r, 0));
+            }
           }
         }
 

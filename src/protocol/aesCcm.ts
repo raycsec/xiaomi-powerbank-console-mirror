@@ -180,7 +180,7 @@ async function getNodeCrypto(): Promise<NodeCryptoLike | null> {
   }
   try {
     const specifier = "node:" + "crypto";
-    cachedNodeCrypto = (await import(/* @vite-ignore */ specifier)) as unknown as NodeCryptoLike;
+    cachedNodeCrypto = (await import( specifier)) as unknown as NodeCryptoLike;
   } catch {
     cachedNodeCrypto = null;
   }

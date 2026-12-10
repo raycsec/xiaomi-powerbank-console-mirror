@@ -19,6 +19,8 @@ const STAGE_KEY_MAP: Record<string, string> = {
 export interface Qi2CardProps {
   modelConfig?: PowerBankModelConfig | null;
   qi2Status?: Qi2Status | null;
+  chargeState?: number;
+  noChargeMode?: boolean;
   busy?: boolean;
   stage?: string;
   error?: string;
@@ -28,6 +30,8 @@ export interface Qi2CardProps {
 export default function Qi2Card({
   modelConfig,
   qi2Status,
+  chargeState = 0,
+  noChargeMode = true,
   busy = false,
   stage = "",
   error = "",
@@ -75,12 +79,6 @@ export default function Qi2Card({
         <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
           {parity.notice.description}
         </div>
-        <div
-          className="mono"
-          style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}
-        >
-          主站协议：{parity.mainProtocolVersion} · 测试站协议：{parity.testProtocolVersion}（{parity.testSiteVersion}）
-        </div>
       </div>
       <Link
         to={parity.testSitePath}
@@ -115,15 +113,25 @@ export default function Qi2Card({
     <section className="card">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
         <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <h2 className="card-title-base" style={{ margin: 0 }}>
               {enabled ? t("qi2_card_title_on") : t("qi2_card_title_off")}
             </h2>
-            {enabled && <span className="badge badge--green">✓ {t("qi2_btn_enabled")}</span>}
+            {enabled && <span className="badge badge--green">{t("qi2_btn_enabled")}</span>}
+            {noChargeMode && (
+              <span className={`pill ${chargeState === 0 ? "pill--green" : "pill--amber"}`}>
+                {chargeState === 0 ? t("webhid_usb_ok") : t("webhid_usb_warn")}
+              </span>
+            )}
           </div>
           <p className="card-subtitle" style={{ marginTop: 4 }}>
             {enabled ? t("qi2_card_desc_on") : t("qi2_card_desc_off")}
           </p>
+          {(!enabled || Boolean(error)) && (
+            <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
+              {t("qi2_cable_tip")}
+            </p>
+          )}
           {isExperimental && (
             <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--amber-text)" }}>
               {t("qi2_card_experimental_tip")}

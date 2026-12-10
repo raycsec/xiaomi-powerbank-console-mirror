@@ -1,18 +1,15 @@
 import type { ParsedBatteryId } from "../protocol/cellIdentity.js";
 
 export type Qi2Mode = "enabled" | "experimental" | "unsupported_firmware" | "pending" | "none";
-export type Qi2ProtocolId = "encrypted" | "encrypted-compat" | "legacy";
-export type Qi2ResolvedProtocol =
-  | "encrypted"
-  | "encrypted-cycles0"
-  | "encrypted-raw-sn"
-  | "encrypted-raw-sn-cycles0"
-  | "encrypted-compat"
-  | "encrypted-compat-cycles0"
-  | "encrypted-compat-raw-sn"
-  | "encrypted-compat-raw-sn-cycles0"
-  | "legacy"
-  | "legacy-padded32";
+export type Qi2ProtocolId = "encrypted" | "legacy";
+export type Qi2ResolvedProtocol = "encrypted" | "legacy";
+
+export interface Qi2SessionMaterial {
+  timestamp: number;
+  snBytes: Uint8Array;
+  modelId: number;
+  chargeState: number;
+}
 
 export interface ModelCapabilities {
   qi2: {
@@ -149,13 +146,11 @@ export interface Qi2StrategyResult {
   status: Qi2Status;
   attempts: number;
   diagnostics?: {
-    modelId: number;
+    modelId: number | null;
+    timestamp?: number;
     health: number;
     cycles: number;
     fault: number;
-    padded32?: boolean;
-    snMode?: string;
-    cyclesEncoded?: number;
   };
 }
 
@@ -188,17 +183,6 @@ export interface HidTransport {
   send(frame: Uint8Array): Promise<void>;
   onInputReport(handler: (data: Uint8Array) => void): () => void;
   onDisconnect(handler: () => void): () => void;
-}
-
-export interface Qi2Stats {
-  ok: boolean;
-  model: string;
-  total: number;
-  success: number;
-  failure?: number;
-  errors?: number;
-  successRate: number;
-  errorRate: number;
 }
 
 export type LocaleCode = "zh-CN" | "zh-rCN" | "en";

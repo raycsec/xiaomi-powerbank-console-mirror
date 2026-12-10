@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * 单独热更新 public/0525s-test-pack.js 至 R2（无需重新编译主站）
- * 用法: CF_API_TOKEN=... node deploy/upload-test-pack.mjs <accountId>
- */
 import fs from "node:fs";
 import path from "node:path";
 

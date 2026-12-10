@@ -1,29 +1,25 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import BrowserGate from "./components/BrowserGate.js";
 import DevicePanel from "./components/DevicePanel.js";
-import ExceptionGuidePage from "./components/ExceptionGuidePage.js";
 import MirrorBanner from "./components/MirrorBanner.js";
-import ModelsPage from "./components/ModelsPage.js";
 import PageHeaderCard from "./components/PageHeaderCard.js";
-import SupportQi2Page from "./components/SupportQi2Page.js";
-import Wpb0525sTestPage from "./components/Wpb0525sTestPage.js";
 import { I18nProvider, useI18n } from "./context/I18nContext.js";
-import type { HidClient } from "./hid/HidClient.js";
 
-export type LabSlotComponent = React.ComponentType<{
-  client: HidClient | null;
-  currentCycles: number | null | undefined;
-  onApplied?: (cycles?: number) => void;
-}>;
+const ModelsPage = lazy(() => import("./components/ModelsPage.js"));
+const SupportQi2Page = lazy(() => import("./components/SupportQi2Page.js"));
+const ExceptionGuidePage = lazy(() => import("./components/ExceptionGuidePage.js"));
+const Wpb0525sTestPage = lazy(() => import("./components/Wpb0525sTestPage.js"));
 
-function ShellRoutes({ labSlot }: { labSlot?: LabSlotComponent | null }) {
+function ShellRoutes() {
   const { t } = useI18n();
   const testSiteElement = (
     <BrowserGate>
       <MirrorBanner />
       <div className="mirror-app">
-        <Wpb0525sTestPage />
+        <Suspense fallback={null}>
+          <Wpb0525sTestPage />
+        </Suspense>
       </div>
     </BrowserGate>
   );
@@ -38,7 +34,7 @@ function ShellRoutes({ labSlot }: { labSlot?: LabSlotComponent | null }) {
             <div className="mirror-app">
               <PageHeaderCard title={t("app_title")} subtitle={t("app_subtitle")} />
               <div style={{ marginTop: 16 }}>
-                <DevicePanel labSlot={labSlot} />
+                <DevicePanel />
               </div>
             </div>
           </BrowserGate>
@@ -52,7 +48,9 @@ function ShellRoutes({ labSlot }: { labSlot?: LabSlotComponent | null }) {
             <div className="mirror-app">
               <PageHeaderCard title={t("models_title")} subtitle={t("app_subtitle")} showLangSwitch={false} />
               <div style={{ marginTop: 16 }}>
-                <ModelsPage />
+                <Suspense fallback={null}>
+                  <ModelsPage />
+                </Suspense>
               </div>
             </div>
           </BrowserGate>
@@ -64,23 +62,32 @@ function ShellRoutes({ labSlot }: { labSlot?: LabSlotComponent | null }) {
           <BrowserGate>
             <MirrorBanner />
             <div className="mirror-app">
-              <SupportQi2Page />
+              <Suspense fallback={null}>
+                <SupportQi2Page />
+              </Suspense>
             </div>
           </BrowserGate>
         }
       />
       <Route path="/0525s-test" element={testSiteElement} />
       <Route path="/0525s-test/" element={testSiteElement} />
-      <Route path="/exception-guide" element={<ExceptionGuidePage />} />
+      <Route
+        path="/exception-guide"
+        element={
+          <Suspense fallback={null}>
+            <ExceptionGuidePage />
+          </Suspense>
+        }
+      />
     </Routes>
   );
 }
 
-export default function App({ labSlot = null }: { labSlot?: LabSlotComponent | null }) {
+export default function App() {
   return (
     <I18nProvider>
       <BrowserRouter>
-        <ShellRoutes labSlot={labSlot} />
+        <ShellRoutes />
       </BrowserRouter>
     </I18nProvider>
   );
