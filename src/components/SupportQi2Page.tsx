@@ -20,7 +20,7 @@ import {
   isFirstTimeWpb0525sDevice,
   markDeviceQi2EverEnabled,
 } from "../protocol/qi2Readiness.js";
-import Wpb0525sReadinessCard from "./Wpb0525sReadinessCard.js";
+import Wpb0525sReadinessCard, { Wpb0525sGuideButton } from "./Wpb0525sReadinessCard.js";
 
 export function buildDualPollProtocols(hello: HandshakeResult): Qi2ProtocolId[] {
   if (hello.isEcho) return ["legacy"];
@@ -40,6 +40,7 @@ export default function SupportQi2Page() {
   const [qi2Status, setQi2Status] = useState<Qi2Status | null>(null);
   const [qi2EverEnabled, setQi2EverEnabled] = useState(false);
   const [trialError, setTrialError] = useState("");
+  const [guideExpanded, setGuideExpanded] = useState(false);
 
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const clientRef = useRef<HidClient | null>(null);
@@ -138,12 +139,20 @@ export default function SupportQi2Page() {
   }, [attachDeviceSession]);
 
   const is0525s = hello?.modelId === 10 || hello?.modelConfig?.model === "WPB0525S";
-  const show0525sFirstTimeCard = isFirstTimeWpb0525sDevice({
-    is0525s,
-    qi2Enabled: qi2Status ? qi2Status.enabled : null,
-    serialNumber: hello?.serialNumber,
-    sessionEverEnabled: qi2EverEnabled,
-  });
+  const show0525sFirstTimeCard =
+    qi2Status?.enabled !== true &&
+    isFirstTimeWpb0525sDevice({
+      is0525s,
+      qi2Enabled: qi2Status ? qi2Status.enabled : null,
+      serialNumber: hello?.serialNumber,
+      sessionEverEnabled: qi2EverEnabled,
+    });
+
+  useEffect(() => {
+    if (!show0525sFirstTimeCard) {
+      setGuideExpanded(false);
+    }
+  }, [show0525sFirstTimeCard, hello?.serialNumber]);
 
   useEffect(() => {
     stopReadinessTimer();
@@ -239,6 +248,16 @@ export default function SupportQi2Page() {
     batteryCurrent: battery?.current ?? null,
   });
 
+  useEffect(() => {
+    setTrialError((prev) => {
+      if (!prev) return prev;
+      if (prev === "qi2_err_pause_mode_off" && noChargeMode) return "";
+      if (prev === "qi2_err_usb_power_active" && liveChargeState === 0) return "";
+      if (prev === "qi2_err_0525s_wireless_asleep" && readiness.wirelessAwakeReady) return "";
+      return prev;
+    });
+  }, [liveChargeState, noChargeMode, readiness.wirelessAwakeReady]);
+
   return (
     <div style={{ maxWidth: 800, margin: "0 auto" }}>
       <div className="card">
@@ -255,7 +274,6 @@ export default function SupportQi2Page() {
       ))}
 
       <div style={{ fontSize: 14, fontWeight: 700, margin: "18px 4px 10px" }}>{t("support_qi2_group_experimental")}</div>
-      <p style={{ margin: "0 4px 4px", fontSize: 12, color: "var(--amber-text)" }}>{t("support_qi2_experimental_note")}</p>
       {groups.experimental.map((m: PowerBankModelConfig, idx: number) => (
         <div key={m.model} className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 22px", marginTop: idx ? 10 : 0 }}>
           <div style={{ fontSize: 15, fontWeight: 700 }}>{idx + 1}. {lang === "en" ? m.nameEn : m.name}</div>
@@ -276,27 +294,16 @@ export default function SupportQi2Page() {
       )}
 
       <div className="card" style={{ marginTop: 18 }}>
-        <div className="card-head-row" style={{ marginBottom: 8 }}>
+        <div className="card-head-row" style={{ marginBottom: 12 }}>
           <div className="card-title-base">{t("support_qi2_trial_title")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 12.5,
-                color: "var(--text-secondary)",
-                cursor: "pointer",
-                userSelect: "none",
-              }}
+            <button
+              type="button"
+              className={`ui-btn ui-btn--sm ${noChargeMode ? "ui-btn--mode-on" : "ui-btn--mode-off"}`}
+              onClick={() => setNoChargeMode(!noChargeMode)}
             >
-              <input
-                type="checkbox"
-                checked={noChargeMode}
-                onChange={(e) => setNoChargeMode(e.target.checked)}
-              />
-              <span>{t("webhid_mode_label")}</span>
-            </label>
+              {noChargeMode ? t("webhid_mode_btn_on") : t("webhid_mode_btn_off")}
+            </button>
             <button
               type="button"
               className="ui-btn ui-btn--neutral ui-btn--sm"
@@ -316,10 +323,15 @@ export default function SupportQi2Page() {
             </button>
           </div>
         </div>
-        <p className="card-subtitle" style={{ marginBottom: 12 }}>
-          {t("qi2_cable_tip")} {t("support_qi2_trial_warn")}
-        </p>
+
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+          {show0525sFirstTimeCard && (
+            <Wpb0525sGuideButton
+              readiness={readiness}
+              expanded={guideExpanded}
+              onToggleExpand={() => setGuideExpanded((v) => !v)}
+            />
+          )}
           <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => { void runTrial(true); }}>
             {t("support_qi2_trial_on")}
           </button>
@@ -327,31 +339,24 @@ export default function SupportQi2Page() {
             {t("support_qi2_trial_off")}
           </button>
           <span className={`pill pill--${currentState.tone}`}>当前状态：{currentState.text}</span>
-          {show0525sFirstTimeCard && (
-            <span className={`qi2-switch-hint ${readiness.allReady ? "qi2-switch-hint--pass" : "qi2-switch-hint--warn"}`}>
-              {readiness.allReady
-                ? t("qi2_0525s_switch_hint_pass")
-                : t("qi2_0525s_switch_hint_warn", { passed: readiness.passedCount })}
-            </span>
-          )}
-          {!show0525sFirstTimeCard && !noChargeMode && (
-            <span className="qi2-switch-hint qi2-switch-hint--warn">{t("webhid_mode_off_warn")}</span>
-          )}
         </div>
+
         {trialError && (
           <p style={{ margin: "0 0 12px", fontSize: 12.5, fontWeight: 500, color: "var(--red-text)" }}>
             {t(trialError)}
           </p>
         )}
+
         {!noChargeMode && !show0525sFirstTimeCard && (
           <div className="qi2-mode-off-bar" style={{ marginBottom: 12 }}>
-            <span>{t("webhid_mode_off_banner")}</span>
+            <span>{t("webhid_mode_off_warn")}</span>
             <button type="button" className="ui-btn ui-btn--amber ui-btn--sm" onClick={() => setNoChargeMode(true)}>
               {t("qi2_btn_enable_pause_mode")}
             </button>
           </div>
         )}
-        {show0525sFirstTimeCard && (
+
+        {show0525sFirstTimeCard && guideExpanded && (
           <div style={{ marginBottom: 12 }}>
             <Wpb0525sReadinessCard
               readiness={readiness}
@@ -359,6 +364,7 @@ export default function SupportQi2Page() {
             />
           </div>
         )}
+
         <div ref={logBoxRef} className="proto-log-box">
           {trialLog.length ? (
             trialLog.map((l: HidLogEntry, idx: number) => (

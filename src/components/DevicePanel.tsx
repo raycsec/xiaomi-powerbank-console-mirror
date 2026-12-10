@@ -83,7 +83,7 @@ export default function DevicePanel() {
               <div className="step-desc">{t("how_step3_desc")}</div>
             </div>
           </div>
-          <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <button
               type="button"
               className="ui-btn ui-btn--primary"
@@ -92,27 +92,13 @@ export default function DevicePanel() {
             >
               {pb.status === "connecting" ? t("loading") : t("connect_button")}
             </button>
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                fontSize: 13,
-                color: "var(--text-secondary)",
-                cursor: "pointer",
-                userSelect: "none",
-              }}
+            <button
+              type="button"
+              className={`ui-btn ${pb.noChargeMode ? "ui-btn--mode-on" : "ui-btn--mode-off"}`}
+              onClick={() => pb.setNoChargeMode(!pb.noChargeMode)}
             >
-              <input
-                type="checkbox"
-                checked={pb.noChargeMode}
-                onChange={(e) => pb.setNoChargeMode(e.target.checked)}
-              />
-              <span>
-                {t("webhid_mode_label")}：{pb.noChargeMode ? t("webhid_mode_on") : t("webhid_mode_off")}
-              </span>
-            </label>
-            {!pb.noChargeMode && <span className="pill pill--amber">{t("webhid_mode_off_warn")}</span>}
+              {pb.noChargeMode ? t("webhid_mode_btn_on") : t("webhid_mode_btn_off")}
+            </button>
           </div>
         </div>
         {sessionAlertModal}
@@ -131,7 +117,14 @@ export default function DevicePanel() {
               {modelCfg?.connection && modelCfg.connection !== "--" ? ` · ${modelCfg.connection}` : ""}
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className={`ui-btn ui-btn--sm ${pb.noChargeMode ? "ui-btn--mode-on" : "ui-btn--mode-off"}`}
+              onClick={() => pb.setNoChargeMode(!pb.noChargeMode)}
+            >
+              {pb.noChargeMode ? t("webhid_mode_btn_on") : t("webhid_mode_btn_off")}
+            </button>
             <button type="button" className="ui-btn ui-btn--neutral ui-btn--sm" onClick={() => { void pb.refresh(); }}>
               {t("refresh_button")}
             </button>
@@ -193,25 +186,12 @@ export default function DevicePanel() {
           </div>
           <div className="kv-row">
             <span className="kv-label">{t("field_charge_state")}</span>
-            <span className="kv-value" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              {!isNoChargeUsbState && <span>{t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")}</span>}
+            <span className="kv-value">
               <span className={`pill ${isNoChargeUsbState ? "pill--green" : "pill--amber"}`}>
-                {isNoChargeUsbState ? t("webhid_usb_ok") : t("webhid_usb_warn")}
+                {isNoChargeUsbState
+                  ? t("webhid_usb_ok")
+                  : `${t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")} · ${t("webhid_usb_warn")}`}
               </span>
-            </span>
-          </div>
-          <div className="kv-row">
-            <span className="kv-label">{t("webhid_mode_label")}</span>
-            <span className="kv-value" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-              {!pb.noChargeMode && <span className="pill pill--amber">{t("webhid_mode_off_warn")}</span>}
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={pb.noChargeMode}
-                  onChange={(e) => pb.setNoChargeMode(e.target.checked)}
-                />
-                <span>{pb.noChargeMode ? t("webhid_mode_on") : t("webhid_mode_off")}</span>
-              </label>
             </span>
           </div>
           <div className="kv-row">
@@ -240,9 +220,6 @@ export default function DevicePanel() {
             </span>
           </div>
         </div>
-        <p className="card-subtitle" style={{ marginTop: 10 }}>
-          {t("field_temp_range_tip", { range: tempRangeLabel })}
-        </p>
       </div>
 
       {qi2Cfg && qi2Cfg.mode !== "none" && (
@@ -315,7 +292,6 @@ export default function DevicePanel() {
                         <span style={{ color: "var(--text-primary)", textAlign: "right" }}>
                           {resolvedCellModel}
                           {lang !== "en" && parsed?.fixed.batteryType && parsed.fixed.batteryType !== "--" ? ` · ${parsed.fixed.batteryType}` : ""}
-                          {lang !== "en" && parsed?.fixed.productType && parsed.fixed.productType !== "--" ? `（${parsed.fixed.productType}）` : ""}
                         </span>
                       </div>
                     )}

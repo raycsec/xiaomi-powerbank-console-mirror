@@ -29,6 +29,47 @@ function CheckStatusIcon({ passed }: { passed: boolean }) {
   );
 }
 
+export interface Wpb0525sGuideButtonProps {
+  readiness: Wpb0525sReadinessState;
+  expanded: boolean;
+  onToggleExpand: () => void;
+}
+
+export function Wpb0525sGuideButton({
+  readiness,
+  expanded,
+  onToggleExpand,
+}: Wpb0525sGuideButtonProps) {
+  const { t } = useI18n();
+
+  return (
+    <button
+      type="button"
+      className={`ui-btn ${readiness.allReady ? "ui-btn--guide-pass" : "ui-btn--guide-warn"}`}
+      aria-expanded={expanded}
+      onClick={onToggleExpand}
+    >
+      <span>{t("qi2_0525s_guide_btn", { passed: readiness.passedCount })}</span>
+      <svg
+        className={`qi2-guide-chevron ${expanded ? "is-open" : ""}`}
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M3.5 5.75L8 10.25L12.5 5.75"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+}
+
 export interface Wpb0525sReadinessCardProps {
   readiness: Wpb0525sReadinessState;
   onEnableNoChargeMode?: () => void;
@@ -83,15 +124,11 @@ export default function Wpb0525sReadinessCard({
               {readiness.wirelessAwakeReady
                 ? t("qi2_0525s_chk_wake_ok", { current: readiness.absCurrentMa })
                 : readiness.usbIdleReady
-                  ? t("qi2_0525s_chk_wake_fail_idle", { current: readiness.absCurrentMa })
+                  ? t("qi2_0525s_chk_wake_fail_idle")
                   : t("qi2_0525s_chk_wake_fail_usb")}
             </span>
           </div>
         </div>
-      </div>
-
-      <div className="qi2-ready-card__foot">
-        {readiness.allReady ? t("qi2_0525s_ready_foot_pass") : t("qi2_0525s_ready_foot_warn")}
       </div>
     </div>
   );
