@@ -231,14 +231,36 @@ export default function DevicePanel() {
                   </div>
                 </div>
                 {displayCfg.showCellSerialNumber && idInfo?.raw && (
-                  <div className="cell-meta">
-                    <div>
-                      <CopyableText value={idInfo.raw} className="mono" />
+                  <div className="cell-meta" style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 5 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                      <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{t("col_cell_sn")}</span>
+                      <span className="mono" style={{ fontWeight: 600, color: "var(--text-primary)", textAlign: "right" }}>
+                        <CopyableText value={idInfo.raw} className="mono" />
+                      </span>
                     </div>
                     {parsed && (
-                      <div className="cell-meta__sub">
-                        {parsed.fixed.assemblyFactory} · {parsed.miCodeInfo.cellModel} · {parsed.fixed.batteryType} · {parsed.fixed.productionDate}
-                      </div>
+                      <>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                          <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{t("field_battery_manufacturer")}</span>
+                          <span style={{ color: "var(--text-primary)", textAlign: "right" }}>
+                            {lang === "en" ? parsed.fixed.assemblyFactoryEn : parsed.fixed.assemblyFactory}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                          <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{t("field_battery_model")}</span>
+                          <span style={{ color: "var(--text-primary)", textAlign: "right" }}>
+                            {parsed.miCodeInfo.cellModel}
+                            {lang !== "en" && parsed.fixed.batteryType && parsed.fixed.batteryType !== "--" ? ` · ${parsed.fixed.batteryType}` : ""}
+                            {lang !== "en" && parsed.fixed.productType && parsed.fixed.productType !== "--" ? `（${parsed.fixed.productType}）` : ""}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                          <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{t("field_production_date")}</span>
+                          <span className="mono" style={{ color: "var(--text-primary)", textAlign: "right" }}>
+                            {parsed.fixed.productionDate}
+                          </span>
+                        </div>
+                      </>
                     )}
                   </div>
                 )}

@@ -83,7 +83,7 @@ const en: Record<string, string> = {
   "qi2_card_desc_off": "Enable for 25W wireless fast charging.",
   "qi2_card_experimental_tip": "Experimental support; firmware variations may prevent activation.",
   "qi2_cable_tip": "Use a USB-A to USB-C data cable in Web HID Pause-Charge Mode. If first-time unlock is rejected, enter 8-click read mode via A-to-C cable while magnetically attached to a phone once; subsequent toggles work directly.",
-  "qi2_0525s_unopened_title": "WPB0525S Detected with Qi2.2 Disabled · First-Time Activation Notice",
+  "qi2_0525s_unopened_title": "First-Time Activation Notice",
   "qi2_0525s_unopened_desc": "For first-time activation, connect to your computer using a USB-A to USB-C data cable while magnetically attached to a phone with wireless charging active, then click Enable. Subsequent toggles do not require phone attachment.",
   "qi2_card_unsupported_title": "Hardware Supported · Not Adapted",
   "qi2_card_unsupported_desc": "Not supported yet.",

@@ -83,7 +83,7 @@ const zhCN: Record<string, string> = {
   "qi2_card_desc_off": "开启后将支持 25W 无线快充。",
   "qi2_card_experimental_tip": "该型号处于实验性适配阶段，固件差异可能导致无法开启。",
   "qi2_cable_tip": "请使用 USB-A 转 USB-C 数据线并保持 Web HID暂停充电模式；若首次开启被拒，可先连按 8 次进入读取模式、用 A 转 C 线连电脑并磁吸手机开启无线充电后重试，首次成功后后续开关无需磁吸。",
-  "qi2_0525s_unopened_title": "检测到 WPB0525S 且 Qi2.2 未开启 · 首次开启特别提示",
+  "qi2_0525s_unopened_title": "首次开启特别提示",
   "qi2_0525s_unopened_desc": "首次开启请务必使用 USB-A 转 USB-C 数据线连接电脑，并将充电宝磁吸到手机上开启无线充电后再点击「立即开启」；首次开启成功后，后续开关无需再磁吸手机。",
   "qi2_card_unsupported_title": "硬件支持 · 开启方式未适配",
   "qi2_card_unsupported_desc": "暂不支持开启。",
