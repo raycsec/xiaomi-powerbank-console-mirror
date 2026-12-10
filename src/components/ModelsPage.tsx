@@ -8,26 +8,23 @@ export default function ModelsPage() {
 
   return (
     <div className="card">
-      <h2 className="card-title-xl" style={{ fontWeight: 500, marginBottom: 20 }}>
-        {t("models_title")}
-      </h2>
-      <div style={{ background: "#f9f9f9", borderRadius: 16, padding: "22px 26px" }}>
+      <div style={{ background: "#f9fafb", border: "1px solid #eef0f3", borderRadius: 12, padding: "14px 20px" }}>
         <table className="mirror-table">
           <thead>
             <tr>
-              <th style={{ width: 72 }}>{t("models_col_index")}</th>
+              <th style={{ width: 72, textAlign: "center" }}>{t("models_col_index")}</th>
               <th>{t("models_col_name")}</th>
-              <th style={{ width: 130 }}>{t("models_col_model")}</th>
-              <th style={{ width: 120 }}>{t("models_col_port")}</th>
+              <th style={{ width: 140 }}>{t("models_col_model")}</th>
+              <th style={{ width: 110, textAlign: "center" }}>{t("models_col_port")}</th>
             </tr>
           </thead>
           <tbody>
             {models.map((m, idx) => (
               <tr key={m.id}>
-                <td>{idx + 1}</td>
+                <td className="mono" style={{ textAlign: "center" }}>{idx + 1}</td>
                 <td>{lang === "en" ? m.nameEn : m.name}</td>
                 <td className="mono">{m.model}</td>
-                <td className="mono">{m.connection}</td>
+                <td className="mono" style={{ textAlign: "center" }}>{m.connection}</td>
               </tr>
             ))}
           </tbody>

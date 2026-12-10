@@ -30,6 +30,7 @@ export interface Qi2CardProps {
   stage?: string;
   error?: string;
   onEnableNoChargeMode?: () => void;
+  onGuideExpandedChange?: (expanded: boolean) => void;
   onToggle: (targetEnabled: boolean) => void;
 }
 
@@ -45,6 +46,7 @@ export default function Qi2Card({
   stage = "",
   error = "",
   onEnableNoChargeMode,
+  onGuideExpandedChange,
   onToggle,
 }: Qi2CardProps) {
   const { t } = useI18n();
@@ -78,6 +80,13 @@ export default function Qi2Card({
       setGuideExpanded(false);
     }
   }, [show0525sFirstTimeCard, serialNumber]);
+
+  useEffect(() => {
+    onGuideExpandedChange?.(Boolean(show0525sFirstTimeCard && guideExpanded));
+    return () => {
+      onGuideExpandedChange?.(false);
+    };
+  }, [guideExpanded, onGuideExpandedChange, show0525sFirstTimeCard]);
 
   if (!qi2 || qi2.mode === "none") return null;
 

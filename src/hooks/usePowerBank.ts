@@ -36,6 +36,7 @@ export function usePowerBank() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [qi2Status, setQi2StatusState] = useState<Qi2Status | null>(null);
   const [qi2EverEnabled, setQi2EverEnabled] = useState(false);
+  const [readinessWatchActive, setReadinessWatchActive] = useState(false);
   const [qi2Busy, setQi2Busy] = useState(false);
   const [qi2Stage, setQi2Stage] = useState("");
   const [qi2Error, setQi2Error] = useState("");
@@ -121,6 +122,7 @@ export function usePowerBank() {
     setHistory([]);
     setQi2StatusState(null);
     setQi2EverEnabled(false);
+    setReadinessWatchActive(false);
   }, [setBattery]);
 
   const applyCellSensorMask = (cellList: CellStatus[], helloInfo: HandshakeResult | null): CellStatus[] => {
@@ -399,13 +401,13 @@ export function usePowerBank() {
     sessionEverEnabled: qi2EverEnabled,
   });
   const shouldWatchReadiness =
-    status === "connected" && noChargeMode && !qi2Busy && isFirstTime0525s;
+    status === "connected" && noChargeMode && !qi2Busy && isFirstTime0525s && readinessWatchActive;
 
   useEffect(() => {
     stopReadinessPoll();
     if (!shouldWatchReadiness) return undefined;
 
-    readinessTimerRef.current = setInterval(() => {
+    const pollOnce = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       const client = clientRef.current;
       if (!client?.opened || refreshingRef.current || qi2BusyRef.current) return;
@@ -421,7 +423,9 @@ export function usePowerBank() {
         .finally(() => {
           refreshingRef.current = false;
         });
-    }, TIMEOUT_MS.READINESS_POLL);
+    };
+    pollOnce();
+    readinessTimerRef.current = setInterval(pollOnce, TIMEOUT_MS.READINESS_POLL);
 
     return () => stopReadinessPoll();
   }, [setBattery, shouldWatchReadiness, stopReadinessPoll]);
@@ -475,6 +479,7 @@ export function usePowerBank() {
     recoverOpenedDevice,
     disconnect,
     refresh: () => clientRef.current && refreshLive(clientRef.current, hello, true),
+    setReadinessWatchActive,
     toggleQi2,
     clearLogs: () => {
       logsRef.current = [];

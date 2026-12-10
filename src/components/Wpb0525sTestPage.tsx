@@ -140,7 +140,7 @@ export default function Wpb0525sTestPage() {
   return (
     <div style={{ maxWidth: 820, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card">
-        <div className="card-head-row" style={{ alignItems: "flex-start" }}>
+        <div className="card-head-row">
           <div>
             <h1 className="card-title-lg" style={{ margin: 0 }}>WPB0525S Qi2.2 验证页</h1>
             <p className="card-subtitle" style={{ marginTop: 4 }}>
@@ -176,7 +176,7 @@ export default function Wpb0525sTestPage() {
           <button type="button" className="ui-btn ui-btn--neutral" disabled={busy} onClick={() => executeSession("read")}>
             仅读取状态
           </button>
-          <button type="button" className="ui-btn ui-btn--neutral ui-btn--sm" disabled={!logs.length} onClick={exportJson}>
+          <button type="button" className="ui-btn ui-btn--neutral" disabled={!logs.length} onClick={exportJson}>
             导出 JSON
           </button>
           <span className={`pill pill--${statusBadge.tone}`}>{statusBadge.text}</span>
@@ -260,7 +260,7 @@ export default function Wpb0525sTestPage() {
           {logs.length ? (
             logs.map((l, idx) => (
               <div key={idx} className="proto-log-row">
-                <span className={`proto-dir ${l.direction === "TX" ? "proto-dir--tx" : l.direction === "RX" ? "proto-dir--rx" : "proto-dir--err"}`}>
+                <span className={`proto-dir ${l.direction === "TX" ? "proto-dir--tx" : l.direction === "RX" ? "proto-dir--rx" : l.direction === "INFO" ? "proto-dir--info" : "proto-dir--err"}`}>
                   {l.direction}
                 </span>
                 <span className="proto-label">{l.label}</span>

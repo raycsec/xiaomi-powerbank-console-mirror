@@ -156,9 +156,9 @@ export default function SupportQi2Page() {
 
   useEffect(() => {
     stopReadinessTimer();
-    if (!show0525sFirstTimeCard || busy) return undefined;
+    if (!show0525sFirstTimeCard || !guideExpanded || busy) return undefined;
 
-    readinessTimerRef.current = setInterval(() => {
+    const pollOnce = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       const client = clientRef.current;
       if (!client?.opened || busyRef.current || pollingRef.current) return;
@@ -175,10 +175,12 @@ export default function SupportQi2Page() {
         .finally(() => {
           pollingRef.current = false;
         });
-    }, TIMEOUT_MS.READINESS_POLL);
+    };
+    pollOnce();
+    readinessTimerRef.current = setInterval(pollOnce, TIMEOUT_MS.READINESS_POLL);
 
     return () => stopReadinessTimer();
-  }, [busy, show0525sFirstTimeCard, stopReadinessTimer]);
+  }, [busy, guideExpanded, show0525sFirstTimeCard, stopReadinessTimer]);
 
   useEffect(() => () => { void teardownClient(); }, [teardownClient]);
 
@@ -369,7 +371,7 @@ export default function SupportQi2Page() {
           {trialLog.length ? (
             trialLog.map((l: HidLogEntry, idx: number) => (
               <div key={idx} className="proto-log-row">
-                <span className={`proto-dir ${l.direction === "TX" ? "proto-dir--tx" : l.direction === "RX" ? "proto-dir--rx" : "proto-dir--err"}`}>
+                <span className={`proto-dir ${l.direction === "TX" ? "proto-dir--tx" : l.direction === "RX" ? "proto-dir--rx" : l.direction === "INFO" ? "proto-dir--info" : "proto-dir--err"}`}>
                   {l.direction}
                 </span>
                 <span className="proto-label">{l.label}</span>

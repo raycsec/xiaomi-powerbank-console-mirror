@@ -235,6 +235,7 @@ export default function DevicePanel() {
           stage={pb.qi2Stage}
           error={pb.qi2Error}
           onEnableNoChargeMode={() => pb.setNoChargeMode(true)}
+          onGuideExpandedChange={pb.setReadinessWatchActive}
           onToggle={pb.toggleQi2}
         />
       )}
