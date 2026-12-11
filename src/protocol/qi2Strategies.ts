@@ -74,12 +74,12 @@ export const legacyQi2Strategy: Qi2Strategy = {
       ),
     );
     if (!writeResp.success) {
-      throw new Error(`Legacy Qi2.2 write rejected (status=${writeResp.statusCode})`);
+      throw new Error(`Legacy MPP 25W write rejected (status=${writeResp.statusCode})`);
     }
 
     const poll = await pollQi2Status(client, targetEnabled, options);
     if (!poll.settled || !poll.status) {
-      throw new Error("Qi2.2 read-back mismatch after legacy write");
+      throw new Error("MPP 25W read-back mismatch after legacy write");
     }
     return {
       protocol: "legacy",
@@ -112,7 +112,7 @@ export const encryptedQi2Strategy: Qi2Strategy = {
         RESP.HELLO,
         TIMEOUT_MS.HELLO,
         helloFrame,
-        "Hello (Qi2.2 session)",
+        "Hello (MPP 25W session)",
       );
       const hello = decodeHelloResponse(helloPayload);
       snBytes = hello.snBytes;
@@ -178,7 +178,7 @@ export const encryptedQi2Strategy: Qi2Strategy = {
           RESP.HELLO,
           TIMEOUT_MS.HELLO,
           refreshFrame,
-          "Hello (Qi2.2 refresh)",
+          "Hello (MPP 25W refresh)",
         );
         const refreshed = decodeHelloResponse(refreshPayload);
         if (refreshed.snBytes.length) {
@@ -197,12 +197,12 @@ export const encryptedQi2Strategy: Qi2Strategy = {
     }
 
     if (!writeResp.success) {
-      throw new Error(`Encrypted Qi2.2 write rejected (status=${writeResp.statusCode})`);
+      throw new Error(`Encrypted MPP 25W write rejected (status=${writeResp.statusCode})`);
     }
 
     const poll = await pollQi2Status(client, targetEnabled, options);
     if (!poll.settled || !poll.status) {
-      throw new Error("Qi2.2 read-back mismatch after encrypted write");
+      throw new Error("MPP 25W read-back mismatch after encrypted write");
     }
 
     return {

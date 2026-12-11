@@ -44,7 +44,7 @@ a { color: inherit; text-decoration: none; }
   width: 100%;
   background: var(--blue-banner);
   color: #ffffff;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.45;
 }
 .mirror-banner__inner {
@@ -54,7 +54,7 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 .mirror-banner__text { min-width: 0; }
 .mirror-banner__line1 {

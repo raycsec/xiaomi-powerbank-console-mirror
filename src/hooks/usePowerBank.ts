@@ -423,7 +423,7 @@ export function usePowerBank() {
     const pollOnce = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       const client = clientRef.current;
-      if (!client?.opened || refreshingRef.current || qi2BusyRef.current) return;
+      if (!client?.opened || refreshingRef.current || qi2BusyRef.current || client.qi2InFlight) return;
       refreshingRef.current = true;
       void client
         .getBatteryInfo({ silent: true })
@@ -465,7 +465,14 @@ export function usePowerBank() {
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, []);
 
-  useEffect(() => () => stopBackgroundTasks(), [stopBackgroundTasks]);
+  useEffect(
+    () => () => {
+      stopBackgroundTasks();
+      clientRef.current?.detachSessionWithoutClosing();
+      clientRef.current = null;
+    },
+    [stopBackgroundTasks],
+  );
 
   return {
     client: clientRef.current,

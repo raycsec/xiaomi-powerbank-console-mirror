@@ -1,8 +1,8 @@
-# Xiaomi Power Bank Console Mirror (Qi2.2 Control)
+# Xiaomi Power Bank Console Mirror (MPP 25W Control)
 
 [English](README.md) | [简体中文](README_ZH.md)
 
-An unofficial mirror of the Xiaomi Power Bank WebHID console providing Qi2.2 wireless fast-charging enable/disable control across encrypted and plaintext USB HID protocols, live battery diagnostics, and a standalone verification page for WPB0525S.
+An unofficial mirror of the Xiaomi Power Bank WebHID console providing MPP 25W wireless fast-charging enable/disable control across encrypted and plaintext USB HID protocols, live battery diagnostics, and a standalone verification page for WPB0525S.
 
 - Live Site: https://mirror-mieco.raycsec.com/
 - Architecture: React 18 + TypeScript + Vite 6 frontend, modular Cloudflare Worker, R2 static asset hosting, optional D1 session persistence
@@ -12,13 +12,13 @@ An unofficial mirror of the Xiaomi Power Bank WebHID console providing Qi2.2 wir
 
 ## Core Capabilities
 
-- **Native Qi2.2 Control**:
+- **Native MPP 25W Control**:
   - Unified session-latched AES-128-CCM encrypted configuration for `WPB0525S` and `WPB1026S`.
   - Dual plaintext and encrypted protocol fallback chain for `WPB1025S` hardware batches.
   - Device status verification ensuring state consistency before reporting completion.
 - **Web HID Pause-Charge Mode**:
   - Enabled by default to pause background polling and periodic heartbeats after initial device snapshot, keeping the USB HID bus idle while monitoring USB power state (`0x10` / `0x11` `chargeState`).
-  - Recommends a USB-A to USB-C data cable to avoid USB-C DRP reverse power delivery during configuration.
+  - C-to-C cables work directly on ports without USB charging input; suggests trying another port or an A-to-C cable if USB power flow is active.
 - **HID Protocol & Session Resilience**:
   - Automatic session recovery for authorized opened WebHID devices on page entry and visibility-based foreground heartbeat keepalive (>30s stale threshold when background polling is active).
   - Disconnect confirmation dialog awaiting firmware `0x05 -> 0x15` USB exit acknowledgement before closing the handle.
@@ -34,12 +34,12 @@ An unofficial mirror of the Xiaomi Power Bank WebHID console providing Qi2.2 wir
 - **Zero Device Telemetry**:
   - All USB HID communication runs locally inside the browser via WebHID. No device serial numbers, battery metrics, or communication logs are uploaded.
 
-## Qi2.2 Supported Models
+## MPP 25W Supported Models
 
 | Model | Product Name | Firmware Model ID | USB-C Port | Status | Protocol & Notes |
 | --- | --- | --- | --- | --- | --- |
-| `WPB0525S` | Xiaomi UltraThin Magnetic Power Bank 5000 25W | `10` | `C1` | Supported | Session-encrypted (`0xE6`); first-time activation requires a USB-A to USB-C data cable while magnetically attached to a phone with wireless charging active; subsequent toggles work directly |
-| `WPB1026S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `16` | `C1` | Supported | Session-encrypted (`0xE6`); USB-A to USB-C data cable in Web HID Pause-Charge Mode recommended |
+| `WPB0525S` | Xiaomi UltraThin Magnetic Power Bank 5000 25W | `10` | `C1` | Supported | Session-encrypted (`0xE6`); first-time activation requires charging-paused state while magnetically attached to a phone with wireless charging active (try another port or an A-to-C cable if power flow is active); subsequent toggles work directly |
+| `WPB1026S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `16` | `C1` | Supported | Session-encrypted (`0xE6`); C-to-C works on ports without USB charging input; try another port or an A-to-C cable if power flow is active |
 | `WPB1025S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `9`, `19` | `C1` | Supported | Plaintext (`0x06`) primary with automatic fallback to session-encrypted (`0xE6`) across firmware batches |
 | `WPB1025` | Xiaomi Magnetic Power Bank 10000 25W (Integrated Cable) 2027 | `12` | `C2` | Experimental | Dual session-encrypted (`0xE6`) and plaintext (`0x06`) fallback; behavior may vary by firmware batch |
 
@@ -57,10 +57,10 @@ All frames use header `0xA5`, 1-byte opcode, 1-byte payload length, variable pay
 | `0x03` | `0x13` | Historical protection event batches (up to 7 records per query) |
 | `0x04` | `0x14` | Per-cell GB 24/28-character identity code (30/32/34-byte tolerance and auto-retry) |
 | `0x05` | `0x15` | Exit USB communication mode with firmware status acknowledgement |
-| `0x06` | `0x16` | Plaintext Qi2.2 wireless fast-charging enable/disable |
-| `0x07` | `0x17` | Read back current Qi2.2 wireless fast-charging state |
+| `0x06` | `0x16` | Plaintext MPP 25W wireless fast-charging enable/disable |
+| `0x07` | `0x17` | Read back current MPP 25W wireless fast-charging state |
 | `0x08` | `0x18` | Firmware cell model string and `LTT` / `HTT` protection thresholds (`modelId > 15`) |
-| `0xE6` | `0xF6` | Session-bound AES-128-CCM encrypted Qi2.2 enable/disable |
+| `0xE6` | `0xF6` | Session-bound AES-128-CCM encrypted MPP 25W enable/disable |
 
 ## Project Layout
 

@@ -75,7 +75,7 @@ export default function Wpb0525sTestPage() {
         setQi2Status(st);
         setStatusBadge({
           tone: "green",
-          text: `读取完成：Qi2.2 ${st.enabled ? "已开启" : "未开启"}`,
+          text: `读取完成：MPP 25W ${st.enabled ? "已开启" : "未开启"}`,
         });
         return;
       }
@@ -94,8 +94,8 @@ export default function Wpb0525sTestPage() {
         tone: execSummary.overallOk ? "green" : "red",
         text: execSummary.overallOk
           ? targetEnabled
-            ? "Qi2.2 开启成功"
-            : "Qi2.2 已关闭"
+            ? "MPP 25W 开启成功"
+            : "MPP 25W 已关闭"
           : `失败：${execSummary.results[0]?.detail || "写入被拒绝"}`,
       });
     } catch (err) {
@@ -142,7 +142,7 @@ export default function Wpb0525sTestPage() {
       <div className="card">
         <div className="card-head-row">
           <div>
-            <h1 className="card-title-lg" style={{ margin: 0 }}>WPB0525S Qi2.2 验证页</h1>
+            <h1 className="card-title-lg" style={{ margin: 0 }}>WPB0525S MPP 25W 验证页</h1>
             <p className="card-subtitle" style={{ marginTop: 4 }}>
               协议版本：{pack.protocolVersion}
             </p>
@@ -161,17 +161,17 @@ export default function Wpb0525sTestPage() {
             color: "var(--text-secondary)",
           }}
         >
-          1. 请使用 <strong>USB-A 转 USB-C 数据线</strong> 连接充电宝与电脑，4 秒内连按 8 次按键进入读取模式（避免 C 转 C 反向供电）。
+          1. 使用数据线连接充电宝指定 USB-C 口与电脑，4 秒内连按 8 次按键进入读取模式（无 USB 输入的设备可直连 C 转 C；若触发充放电建议更换接口尝试或使用 A 转 C 线）。
           <br />
-          2. 本页默认启用 <strong>Web HID暂停充电模式</strong>；若首次开启被拒，可在 A 转 C 连接下磁吸手机唤醒无线充电后重试，首次成功后后续开关无需磁吸。
+          2. 本页默认启用 <strong>Web HID暂停充电模式</strong>；若首次开启被拒，请确认设备处于暂停充电状态并磁吸手机唤醒无线充电后重试，首次成功后后续开关无需磁吸。
         </div>
 
         <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => executeSession("on")}>
-            连接并开启 Qi2.2
+            连接并开启 MPP 25W
           </button>
           <button type="button" className="ui-btn ui-btn--neutral" disabled={busy} onClick={() => executeSession("off")}>
-            连接并关闭 Qi2.2
+            连接并关闭 MPP 25W
           </button>
           <button type="button" className="ui-btn ui-btn--neutral" disabled={busy} onClick={() => executeSession("read")}>
             仅读取状态
@@ -194,7 +194,7 @@ export default function Wpb0525sTestPage() {
               <span className="kv-label">USB 通讯态</span>
               <span className="kv-value">
                 <span className={`pill ${liveChgState === 0 ? "pill--green" : "pill--amber"}`}>
-                  {liveChgState === 0 ? "暂停充电" : liveChgState === 1 ? "正在充电 · 建议换用 USB-A 转 USB-C 线" : liveChgState === 2 ? "正在放电 · 建议换用 USB-A 转 USB-C 线" : "边充边放 · 建议换用 USB-A 转 USB-C 线"}
+                  {liveChgState === 0 ? "暂停充电" : liveChgState === 1 ? "正在充电 · 建议更换接口尝试或使用 A 转 C 线" : liveChgState === 2 ? "正在放电 · 建议更换接口尝试或使用 A 转 C 线" : "边充边放 · 建议更换接口尝试或使用 A 转 C 线"}
                 </span>
               </span>
             </div>
@@ -208,7 +208,7 @@ export default function Wpb0525sTestPage() {
             )}
             {qi2Status && (
               <div className="kv-row">
-                <span className="kv-label">Qi2.2 状态</span>
+                <span className="kv-label">MPP 25W 状态</span>
                 <span className="kv-value">
                   <span className={`pill ${qi2Status.enabled ? "pill--green" : "pill--gray"}`}>
                     {qi2Status.enabled ? "已开启" : "已关闭"}
@@ -233,7 +233,7 @@ export default function Wpb0525sTestPage() {
               首次开启特别提示
             </div>
             <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--text-primary)", marginTop: 3 }}>
-              首次开启请务必使用 USB-A 转 USB-C 数据线连接电脑，并将充电宝磁吸到手机上开启无线充电后再点击「连接并开启 Qi2.2」；首次开启成功后，后续开关无需再磁吸手机。
+              首次开启请确保充放电状态为暂停充电（如检测到充放电建议更换接口尝试或使用 A 转 C 线），并将充电宝磁吸到手机上开启无线充电后再点击「连接并开启 MPP 25W」；首次开启成功后，后续开关无需再磁吸手机。
             </div>
           </div>
         )}

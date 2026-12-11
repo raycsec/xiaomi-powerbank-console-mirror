@@ -83,7 +83,7 @@ export default function SupportQi2Page() {
   }, [stopReadinessTimer]);
 
   const pollLiveBatteryOnce = useCallback((client: HidClient, silent = false) => {
-    if (!client?.opened || busyRef.current || pollingRef.current) return;
+    if (!client?.opened || busyRef.current || pollingRef.current || client.qi2InFlight) return;
     pollingRef.current = true;
     void client
       .getBatteryInfo({ silent })
@@ -114,7 +114,7 @@ export default function SupportQi2Page() {
     }, TIMEOUT_MS.HEARTBEAT_INTERVAL);
   }, [pollLiveBatteryOnce, stopBackgroundComm]);
 
-  const teardownClient = useCallback(async () => {
+  const teardownClient = useCallback(async (closePhysical = false) => {
     stopBackgroundComm();
     const client = clientRef.current;
     clientRef.current = null;
@@ -123,7 +123,11 @@ export default function SupportQi2Page() {
     noChargeModeRef.current = true;
     setNoChargeModeState(true);
     if (client) {
-      await client.close().catch(() => {});
+      if (closePhysical) {
+        await client.close().catch(() => {});
+      } else {
+        client.detachSessionWithoutClosing();
+      }
     }
   }, [stopBackgroundComm]);
 
@@ -243,7 +247,7 @@ export default function SupportQi2Page() {
     return () => stopReadinessTimer();
   }, [busy, guideExpanded, noChargeMode, pollLiveBatteryOnce, show0525sFirstTimeCard, stopReadinessTimer]);
 
-  useEffect(() => () => { void teardownClient(); }, [teardownClient]);
+  useEffect(() => () => { void teardownClient(false); }, [teardownClient]);
 
   const runTrial = async (targetEnabled: boolean) => {
     if (busyRef.current) return;

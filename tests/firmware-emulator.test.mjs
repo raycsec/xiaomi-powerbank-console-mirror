@@ -9,7 +9,7 @@ import { CMD, RESP } from "../src/protocol/constants.js";
 import { buildEncryptedQi2Payload } from "../src/protocol/qi2Crypto.js";
 import { POWER_BANK_MODELS, resolveModelConfig } from "../src/config/models.js";
 
-test("[并发队列] Concurrent heartbeat & refresh do not preempt Qi2.2 encrypted transaction", async () => {
+test("[并发队列] Concurrent heartbeat & refresh do not preempt MPP 25W encrypted transaction", async () => {
   const transport = new MockHidTransport({ modelId: 16, responseDelayMs: 5 });
   const client = new HidClient(transport, { consoleLog: false });
   await client.open();

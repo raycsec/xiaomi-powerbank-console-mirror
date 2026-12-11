@@ -23,7 +23,7 @@ export default function MirrorBanner() {
               <a href={UPSTREAM_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>
                 {UPSTREAM_URL}
               </a>{" "}
-              · 此重构版本支持部分设备 Qi2.2 开启和关闭配置
+              · 此重构版本支持部分设备 MPP 25W 开启和关闭配置
             </span>
           </div>
           <div className="mirror-banner__line2">

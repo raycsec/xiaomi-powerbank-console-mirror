@@ -96,18 +96,18 @@ test("WPB0525S first-time readiness evaluator, error classifier, and silent getB
 
   assert.equal(
     classifyQi2ToggleError({
-      rawMessage: "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+      rawMessage: "encrypted: Encrypted MPP 25W write rejected (status=1)",
       targetEnabled: true,
       modelId: 10,
       noChargeMode: false,
       chargeState: 0,
       batteryCurrent: 400,
     }),
-    "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+    "encrypted: Encrypted MPP 25W write rejected (status=1)",
   );
   assert.equal(
     classifyQi2ToggleError({
-      rawMessage: "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+      rawMessage: "encrypted: Encrypted MPP 25W write rejected (status=1)",
       targetEnabled: true,
       modelId: 10,
       noChargeMode: true,
@@ -118,7 +118,7 @@ test("WPB0525S first-time readiness evaluator, error classifier, and silent getB
   );
   assert.equal(
     classifyQi2ToggleError({
-      rawMessage: "encrypted: Encrypted Qi2.2 write rejected (status=1)",
+      rawMessage: "encrypted: Encrypted MPP 25W write rejected (status=1)",
       targetEnabled: true,
       modelId: 10,
       noChargeMode: true,
@@ -410,7 +410,7 @@ test("WPB0525S firmware locking session key to initial Hello timestamp succeeds 
   await client.close();
 });
 
-test("WPB1026S Qi2.2 encrypted enable & disable with delayed read-back polling", async () => {
+test("WPB1026S MPP 25W encrypted enable & disable with delayed read-back polling", async () => {
   const transport = new MockHidTransport({ modelId: 16, readbackDelayReads: 2 });
   const client = new HidClient(transport, { consoleLog: false });
   await client.open();
@@ -644,4 +644,106 @@ test("WPB0525S active polling + heartbeats without pausing preserves initial tim
   assert.equal(client.initialHelloTimestamp, firstHelloTs);
 
   await client.close();
+});
+
+
+test("Cross-page detachSessionWithoutClosing avoids duplicate listeners and preserves WPB0525S initialHelloTimestamp on recovery", async () => {
+  let qi2Enabled = false;
+  let firstHelloTs = null;
+  let mismatchedHelloSeen = false;
+  const sn24 = new Uint8Array(24);
+  sn24.set(new TextEncoder().encode("TEST0525S00000008888"), 0);
+  const rawHidDevice = { vendorId: 0x2717, productId: 0x5116, opened: true };
+  const handlers = new Set();
+
+  const makeTransport = () => ({
+    kind: "webhid",
+    device: rawHidDevice,
+    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
+    async open() { rawHidDevice.opened = true; },
+    async close() { rawHidDevice.opened = false; },
+    onInputReport(fn) {
+      handlers.add(fn);
+      return () => handlers.delete(fn);
+    },
+    onDisconnect() {
+      return () => {};
+    },
+    async send(frame) {
+      const cmd = frame[1];
+      const emit = (respCmd, payload) => {
+        const resp = buildCommandFrame(respCmd, payload);
+        queueMicrotask(() => {
+          for (const fn of handlers) fn(resp);
+        });
+      };
+      if (cmd === CMD.HELLO) {
+        const rxTs = new DataView(frame.buffer, frame.byteOffset + 3, 4).getUint32(0, true);
+        if (firstHelloTs === null) firstHelloTs = rxTs;
+        else if (rxTs !== firstHelloTs) mismatchedHelloSeen = true;
+        const p = new Uint8Array(27);
+        p[0] = 10;
+        p.set(sn24, 2);
+        p[26] = 0;
+        emit(0x10, p);
+      } else if (cmd === CMD.GET_QI2_STATUS) {
+        emit(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0]));
+      } else if (cmd === CMD.GET_BATTERY_INFO) {
+        const p = new Uint8Array(18);
+        p[0] = 0;
+        p[1] = 1;
+        p[2] = 9;
+        p[4] = 98;
+        p[11] = 0x12;
+        p[12] = 80;
+        emit(0x11, p);
+      } else if (cmd === CMD.SET_QI2_ENCRYPTED) {
+        if (mismatchedHelloSeen) {
+          emit(0xf6, new Uint8Array([1]));
+          return;
+        }
+        const sent = frame.slice(3, 3 + frame[2]);
+        for (const target of [true, false]) {
+          const expected = await buildEncryptedQi2Payload({
+            snBytes: sn24,
+            timestamp: firstHelloTs,
+            health: 98,
+            cycles: 9,
+            enabled: target,
+          });
+          if (sent.length === expected.length && sent.every((b, i) => b === expected[i])) {
+            qi2Enabled = target;
+            emit(0xf6, new Uint8Array([0]));
+            return;
+          }
+        }
+        emit(0xf6, new Uint8Array([1]));
+      }
+    },
+  });
+
+  const page1Client = new HidClient(makeTransport(), { consoleLog: false });
+  await page1Client.open();
+  await page1Client.handshake();
+  assert.equal(handlers.size, 1);
+
+  page1Client.detachSessionWithoutClosing();
+  assert.equal(handlers.size, 0);
+  assert.equal(rawHidDevice.opened, true);
+
+  const page2Client = new HidClient(makeTransport(), { consoleLog: false });
+  await page2Client.open();
+  const h2 = await page2Client.handshake();
+  assert.equal(handlers.size, 1);
+  assert.equal(mismatchedHelloSeen, false);
+  assert.equal(page2Client.initialHelloTimestamp, firstHelloTs);
+
+  const onRes = await page2Client.setQi2(true, h2.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 1,
+  });
+  assert.equal(onRes.status.enabled, true);
+
+  await page2Client.close();
+  assert.equal(handlers.size, 0);
 });

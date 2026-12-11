@@ -17,7 +17,7 @@
         id: "encrypted-session",
         group: "encrypted",
         name: "标准加密协议",
-        description: "标准 Qi2.2 加密配置与状态校验",
+        description: "标准 MPP 25W 加密配置与状态校验",
         enabled: true,
       },
     ],

@@ -37,6 +37,7 @@ import {
 import { QI2_STRATEGIES } from "../protocol/qi2Strategies.js";
 
 type TaggedPayload = Uint8Array & { __command?: number; __crcValid?: boolean };
+const OPEN_DEVICE_SESSION_TS = new WeakMap<object, number>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -121,8 +122,25 @@ export class HidClient {
     this.qi2InFlight = false;
   }
 
+  private getDeviceLatchKey(): object {
+    const raw = (this.transport as unknown as { device?: object })?.device;
+    return raw && typeof raw === "object" ? raw : (this.transport as unknown as object);
+  }
+
   setFaultIgnoreCrc(ignore: boolean): void {
     this.faultIgnoreCrc = ignore;
+  }
+
+  detachSessionWithoutClosing(): void {
+    this.sessionVersion += 1;
+    this.opened = false;
+    this.qi2InFlight = false;
+    this.rejectAll(new Error("Session detached"));
+    this.detachReport?.();
+    this.detachDisconnect?.();
+    this.detachReport = null;
+    this.detachDisconnect = null;
+    this.inputBuffer = new Uint8Array(0);
   }
 
   async open(): Promise<void> {
@@ -139,6 +157,7 @@ export class HidClient {
   }
 
   async close(): Promise<void> {
+    OPEN_DEVICE_SESSION_TS.delete(this.getDeviceLatchKey());
     this.sessionVersion += 1;
     this.opened = false;
     this.qi2Session = null;
@@ -169,7 +188,8 @@ export class HidClient {
   }
 
   async handshake(): Promise<HandshakeResult> {
-    const lockedTs = this.initialHelloTimestamp;
+    const deviceKey = this.getDeviceLatchKey();
+    const lockedTs = this.initialHelloTimestamp ?? OPEN_DEVICE_SESSION_TS.get(deviceKey) ?? null;
     const built = lockedTs !== null
       ? { frame: buildHelloFrameWithTimestamp(lockedTs), timestamp: lockedTs }
       : buildHelloFrame();
@@ -205,6 +225,7 @@ export class HidClient {
     if (this.initialHelloTimestamp === null) {
       this.initialHelloTimestamp = timestamp;
     }
+    OPEN_DEVICE_SESSION_TS.set(deviceKey, this.initialHelloTimestamp);
     this.qi2Session = {
       timestamp: this.initialHelloTimestamp,
       snBytes: decoded.snBytes,
@@ -330,7 +351,7 @@ export class HidClient {
     options: Qi2ExecuteOptions = {},
   ): Promise<Qi2SetResult> {
     if (!protocolChain.length) {
-      throw new Error("Qi2.2 toggle is not supported for this model");
+      throw new Error("MPP 25W toggle is not supported for this model");
     }
     this.qi2InFlight = true;
     return this.enqueue(async () => {
@@ -349,12 +370,12 @@ export class HidClient {
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           errors.push({ protocol: strategyId, message });
-          this.emitLog("WARN", `Qi2.2 ${strategyId} strategy failed`, null, { message });
+          this.emitLog("WARN", `MPP 25W ${strategyId} strategy failed`, null, { message });
           if (!this.opened) break;
         }
       }
       const summary = errors.map((e) => `${e.protocol}: ${e.message}`).join(" | ");
-      throw new Error(summary || "All Qi2.2 protocols failed");
+      throw new Error(summary || "All MPP 25W protocols failed");
     }).finally(() => {
       this.qi2InFlight = false;
     });
@@ -486,6 +507,7 @@ export class HidClient {
   }
 
   handleUnexpectedDisconnect(): void {
+    OPEN_DEVICE_SESSION_TS.delete(this.getDeviceLatchKey());
     if (!this.opened) return;
     this.opened = false;
     this.qi2Session = null;
