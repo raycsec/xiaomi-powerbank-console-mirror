@@ -10,17 +10,17 @@ function CheckStatusIcon({ passed }: { passed: boolean }) {
           <path
             d="M3.2 8.4L6.5 11.7L12.8 4.6"
             stroke="currentColor"
-            strokeWidth="2.3"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         </svg>
       ) : (
-        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+        <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
           <path
-            d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"
+            d="M4.6 4.6L11.4 11.4M11.4 4.6L4.6 11.4"
             stroke="currentColor"
-            strokeWidth="2.3"
+            strokeWidth="2.2"
             strokeLinecap="round"
           />
         </svg>
@@ -49,6 +49,7 @@ export function Wpb0525sGuideButton({
       aria-expanded={expanded}
       onClick={onToggleExpand}
     >
+      <span className="qi2-guide-dot" aria-hidden="true" />
       <span>{t("qi2_0525s_guide_btn", { passed: readiness.passedCount })}</span>
       <svg
         className={`qi2-guide-chevron ${expanded ? "is-open" : ""}`}
@@ -84,8 +85,18 @@ export default function Wpb0525sReadinessCard({
   return (
     <div className={`qi2-ready-card ${readiness.allReady ? "qi2-ready-card--pass" : "qi2-ready-card--warn"}`}>
       <div className="qi2-ready-card__head">
-        <div className="qi2-ready-card__title">
-          {readiness.allReady ? t("qi2_0525s_ready_title_pass") : t("qi2_0525s_ready_title_warn")}
+        <div className="qi2-ready-card__title-wrap">
+          <div className="qi2-ready-steps" aria-hidden="true">
+            {[0, 1, 2].map((idx) => (
+              <span
+                key={idx}
+                className={`qi2-ready-step ${idx < readiness.passedCount ? "is-done" : ""}`}
+              />
+            ))}
+          </div>
+          <span className="qi2-ready-card__title">
+            {readiness.allReady ? t("qi2_0525s_ready_title_pass") : t("qi2_0525s_ready_title_warn")}
+          </span>
         </div>
         <span
           className={`qi2-ready-card__badge ${readiness.allReady ? "qi2-ready-card__badge--pass" : "qi2-ready-card__badge--warn"}`}
@@ -103,10 +114,14 @@ export default function Wpb0525sReadinessCard({
             <CheckStatusIcon passed={readiness.pauseModeReady} />
             <span>{readiness.pauseModeReady ? t("qi2_0525s_chk_mode_ok") : t("qi2_0525s_chk_mode_fail")}</span>
           </div>
-          {!readiness.pauseModeReady && onEnableNoChargeMode && (
-            <button type="button" className="ui-btn ui-btn--amber ui-btn--sm" onClick={onEnableNoChargeMode}>
+          {readiness.pauseModeReady ? (
+            <span className="pill pill--green">{t("qi2_0525s_item_pass")}</span>
+          ) : onEnableNoChargeMode ? (
+            <button type="button" className="ui-btn ui-btn--mode-off ui-btn--sm" onClick={onEnableNoChargeMode}>
               {t("qi2_btn_enable_pause_mode")}
             </button>
+          ) : (
+            <span className="pill pill--red">{t("qi2_0525s_item_fail")}</span>
           )}
         </div>
 
@@ -115,6 +130,9 @@ export default function Wpb0525sReadinessCard({
             <CheckStatusIcon passed={readiness.usbIdleReady} />
             <span>{readiness.usbIdleReady ? t("qi2_0525s_chk_usb_ok") : t("qi2_0525s_chk_usb_fail")}</span>
           </div>
+          <span className={`pill ${readiness.usbIdleReady ? "pill--green" : "pill--red"}`}>
+            {readiness.usbIdleReady ? t("qi2_0525s_item_pass") : t("qi2_0525s_item_fail")}
+          </span>
         </div>
 
         <div className={`qi2-check-row ${readiness.wirelessAwakeReady ? "qi2-check-row--pass" : "qi2-check-row--fail"}`}>
@@ -128,6 +146,9 @@ export default function Wpb0525sReadinessCard({
                   : t("qi2_0525s_chk_wake_fail_usb")}
             </span>
           </div>
+          <span className={`pill ${readiness.wirelessAwakeReady ? "pill--green" : "pill--red"}`}>
+            {readiness.wirelessAwakeReady ? t("qi2_0525s_item_pass") : t("qi2_0525s_item_fail")}
+          </span>
         </div>
       </div>
     </div>

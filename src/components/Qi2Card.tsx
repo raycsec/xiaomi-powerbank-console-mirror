@@ -18,6 +18,28 @@ const STAGE_KEY_MAP: Record<string, string> = {
   readback: "qi2_stage_readback",
 };
 
+function Qi2WirelessIcon({ tone }: { tone: "on" | "off" | "unsupported" }) {
+  return (
+    <div className={`qi2-feature-icon qi2-feature-icon--${tone}`} aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+        <path
+          d="M13.2 3.5L7.8 12.6H12.2L10.8 20.5L16.2 11.4H11.8L13.2 3.5Z"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M5.6 7.8C3.9 9.8 3.9 14.2 5.6 16.2M18.4 7.8C20.1 9.8 20.1 14.2 18.4 16.2"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+        />
+      </svg>
+    </div>
+  );
+}
+
 export interface Qi2CardProps {
   modelConfig?: PowerBankModelConfig | null;
   serialNumber?: string | null;
@@ -128,11 +150,14 @@ export default function Qi2Card({
 
   if (qi2.mode === "unsupported_firmware") {
     return (
-      <section className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <div>
-            <h2 className="card-title-base">{t("qi2_card_unsupported_title")}</h2>
-            <p className="card-subtitle">{t("qi2_card_unsupported_desc")}</p>
+      <section className="card qi2-card">
+        <div className="qi2-card-hero">
+          <div className="qi2-card-hero__info">
+            <Qi2WirelessIcon tone="unsupported" />
+            <div className="qi2-card-hero__copy">
+              <h2 className="card-title-base" style={{ margin: 0 }}>{t("qi2_card_unsupported_title")}</h2>
+              <p className="card-subtitle" style={{ marginTop: 3 }}>{t("qi2_card_unsupported_desc")}</p>
+            </div>
           </div>
           <span className="badge badge--red">{modelConfig?.model}</span>
         </div>
@@ -147,27 +172,30 @@ export default function Qi2Card({
   const resolvedErrorText = error ? t(error) : "";
 
   return (
-    <section className="card">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-        <div style={{ flex: "1 1 260px", minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <h2 className="card-title-base" style={{ margin: 0 }}>
-              {enabled ? t("qi2_card_title_on") : t("qi2_card_title_off")}
-            </h2>
-            {enabled && <span className="badge badge--green">{t("qi2_btn_enabled")}</span>}
-            {isExperimental && !enabled && <span className="pill pill--amber">{t("models_qi2_experimental")}</span>}
-          </div>
-          <p className="card-subtitle" style={{ marginTop: 4 }}>
-            {enabled ? t("qi2_card_desc_on") : t("qi2_card_desc_off")}
-          </p>
-          {resolvedErrorText && (
-            <p style={{ margin: "6px 0 0", fontSize: 12.5, fontWeight: 500, color: "var(--red-text)" }}>
-              {resolvedErrorText}
+    <section className={`card qi2-card ${enabled ? "qi2-card--enabled" : ""}`}>
+      <div className="qi2-card-hero">
+        <div className="qi2-card-hero__info">
+          <Qi2WirelessIcon tone={enabled ? "on" : "off"} />
+          <div className="qi2-card-hero__copy">
+            <div className="qi2-card-hero__title-row">
+              <h2 className="card-title-base" style={{ margin: 0 }}>
+                {enabled ? t("qi2_card_title_on") : t("qi2_card_title_off")}
+              </h2>
+              {enabled && <span className="badge badge--green">{t("qi2_btn_enabled")}</span>}
+              {isExperimental && !enabled && <span className="pill pill--amber">{t("models_qi2_experimental")}</span>}
+            </div>
+            <p className="card-subtitle" style={{ marginTop: 3 }}>
+              {enabled ? t("qi2_card_desc_on") : t("qi2_card_desc_off")}
             </p>
-          )}
+            {resolvedErrorText && (
+              <p className="qi2-card-hero__error">
+                {resolvedErrorText}
+              </p>
+            )}
+          </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0, flexWrap: "wrap" }}>
+        <div className="qi2-card-actions">
           {show0525sFirstTimeCard && (
             <Wpb0525sGuideButton
               readiness={readiness}
@@ -198,7 +226,7 @@ export default function Qi2Card({
         <div className="qi2-mode-off-bar">
           <span>{t("webhid_mode_off_warn")}</span>
           {onEnableNoChargeMode && (
-            <button type="button" className="ui-btn ui-btn--amber ui-btn--sm" onClick={onEnableNoChargeMode}>
+            <button type="button" className="ui-btn ui-btn--mode-off ui-btn--sm" onClick={onEnableNoChargeMode}>
               {t("qi2_btn_enable_pause_mode")}
             </button>
           )}
