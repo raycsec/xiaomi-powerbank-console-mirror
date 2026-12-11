@@ -22,6 +22,8 @@ import {
 } from "../protocol/qi2Readiness.js";
 import Wpb0525sReadinessCard, { Wpb0525sGuideButton } from "./Wpb0525sReadinessCard.js";
 
+const AUTO_REFRESH_INTERVAL_MS = 3000;
+
 export function buildDualPollProtocols(hello: HandshakeResult): Qi2ProtocolId[] {
   if (hello.isEcho) return ["legacy"];
   const configuredFirst = hello.modelConfig?.capabilities?.qi2?.protocols?.[0];
@@ -50,6 +52,8 @@ export default function SupportQi2Page() {
   const busyRef = useRef(false);
   const pollingRef = useRef(false);
   const readinessTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bgPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bgHeartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const logsRef = useRef<HidLogEntry[]>([]);
   const recoveryTriedRef = useRef(false);
 
@@ -66,31 +70,98 @@ export default function SupportQi2Page() {
     }
   }, []);
 
-  const teardownClient = useCallback(async () => {
+  const stopBackgroundComm = useCallback(() => {
     stopReadinessTimer();
+    if (bgPollTimerRef.current) {
+      clearInterval(bgPollTimerRef.current);
+      bgPollTimerRef.current = null;
+    }
+    if (bgHeartbeatTimerRef.current) {
+      clearInterval(bgHeartbeatTimerRef.current);
+      bgHeartbeatTimerRef.current = null;
+    }
+  }, [stopReadinessTimer]);
+
+  const pollLiveBatteryOnce = useCallback((client: HidClient, silent = false) => {
+    if (!client?.opened || busyRef.current || pollingRef.current) return;
+    pollingRef.current = true;
+    void client
+      .getBatteryInfo({ silent })
+      .then((batt) => {
+        if (client.opened && !busyRef.current) {
+          batteryRef.current = batt;
+          setBattery(batt);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        pollingRef.current = false;
+      });
+  }, []);
+
+  const startBackgroundComm = useCallback((client: HidClient) => {
+    stopBackgroundComm();
+    if (noChargeModeRef.current || !client?.opened) return;
+    pollLiveBatteryOnce(client, false);
+    bgPollTimerRef.current = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      pollLiveBatteryOnce(client, false);
+    }, AUTO_REFRESH_INTERVAL_MS);
+    bgHeartbeatTimerRef.current = setInterval(() => {
+      if (!busyRef.current && client.opened) {
+        void client.sendHeartbeat();
+      }
+    }, TIMEOUT_MS.HEARTBEAT_INTERVAL);
+  }, [pollLiveBatteryOnce, stopBackgroundComm]);
+
+  const teardownClient = useCallback(async () => {
+    stopBackgroundComm();
     const client = clientRef.current;
     clientRef.current = null;
     helloRef.current = null;
     batteryRef.current = null;
+    noChargeModeRef.current = true;
+    setNoChargeModeState(true);
     if (client) {
       await client.close().catch(() => {});
     }
-  }, [stopReadinessTimer]);
+  }, [stopBackgroundComm]);
 
   const setNoChargeMode = useCallback((enabled: boolean) => {
     noChargeModeRef.current = enabled;
     setNoChargeModeState(enabled);
-  }, []);
+    const client = clientRef.current;
+    if (!client?.opened) return;
+    if (enabled) {
+      stopBackgroundComm();
+      appendLog({
+        at: new Date().toISOString(),
+        direction: "INFO",
+        label: "WebHID communication paused",
+        hex: "",
+      });
+    } else {
+      startBackgroundComm(client);
+      appendLog({
+        at: new Date().toISOString(),
+        direction: "INFO",
+        label: "WebHID communication resumed",
+        hex: "",
+      });
+    }
+  }, [appendLog, startBackgroundComm, stopBackgroundComm]);
 
   const attachDeviceSession = useCallback(async (transport: HidTransport): Promise<{ client: HidClient; helloInfo: HandshakeResult }> => {
     await teardownClient();
     const client = new HidClient(transport, {
       onLog: appendLog,
       onDisconnect: () => {
-        stopReadinessTimer();
+        stopBackgroundComm();
         clientRef.current = null;
         helloRef.current = null;
         batteryRef.current = null;
+        noChargeModeRef.current = true;
+        setNoChargeModeState(true);
         setHello(null);
         setBattery(null);
         setQi2Status(null);
@@ -118,8 +189,9 @@ export default function SupportQi2Page() {
         }
       } catch {}
     }
+    startBackgroundComm(client);
     return { client, helloInfo };
-  }, [appendLog, stopReadinessTimer, teardownClient]);
+  }, [appendLog, startBackgroundComm, stopBackgroundComm, teardownClient]);
 
   useEffect(() => {
     const el = logBoxRef.current;
@@ -156,31 +228,20 @@ export default function SupportQi2Page() {
 
   useEffect(() => {
     stopReadinessTimer();
-    if (!show0525sFirstTimeCard || !guideExpanded || busy) return undefined;
+    if (!show0525sFirstTimeCard || !guideExpanded || !noChargeMode || busy) return undefined;
 
     const pollOnce = () => {
       if (typeof document !== "undefined" && document.hidden) return;
       const client = clientRef.current;
-      if (!client?.opened || busyRef.current || pollingRef.current) return;
-      pollingRef.current = true;
-      void client
-        .getBatteryInfo({ silent: true })
-        .then((batt) => {
-          if (client.opened && !busyRef.current) {
-            batteryRef.current = batt;
-            setBattery(batt);
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          pollingRef.current = false;
-        });
+      if (client?.opened) {
+        pollLiveBatteryOnce(client, true);
+      }
     };
     pollOnce();
     readinessTimerRef.current = setInterval(pollOnce, TIMEOUT_MS.READINESS_POLL);
 
     return () => stopReadinessTimer();
-  }, [busy, guideExpanded, show0525sFirstTimeCard, stopReadinessTimer]);
+  }, [busy, guideExpanded, noChargeMode, pollLiveBatteryOnce, show0525sFirstTimeCard, stopReadinessTimer]);
 
   useEffect(() => () => { void teardownClient(); }, [teardownClient]);
 
@@ -299,13 +360,15 @@ export default function SupportQi2Page() {
         <div className="card-head-row" style={{ marginBottom: 12 }}>
           <div className="card-title-base">{t("support_qi2_trial_title")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className={`ui-btn ui-btn--sm ${noChargeMode ? "ui-btn--mode-on" : "ui-btn--mode-off"}`}
-              onClick={() => setNoChargeMode(!noChargeMode)}
-            >
-              {noChargeMode ? t("webhid_mode_btn_on") : t("webhid_mode_btn_off")}
-            </button>
+            {hello && (
+              <button
+                type="button"
+                className={`ui-btn ui-btn--sm ${noChargeMode ? "ui-btn--mode-on" : "ui-btn--mode-off"}`}
+                onClick={() => setNoChargeMode(!noChargeMode)}
+              >
+                {noChargeMode ? t("webhid_mode_btn_on") : t("webhid_mode_btn_off")}
+              </button>
+            )}
             <button
               type="button"
               className="ui-btn ui-btn--neutral ui-btn--sm"
@@ -349,7 +412,7 @@ export default function SupportQi2Page() {
           </p>
         )}
 
-        {!noChargeMode && !show0525sFirstTimeCard && (
+        {!noChargeMode && hello && !show0525sFirstTimeCard && (
           <div className="qi2-mode-off-bar" style={{ marginBottom: 12 }}>
             <span>{t("webhid_mode_off_warn")}</span>
             <button type="button" className="ui-btn ui-btn--amber ui-btn--sm" onClick={() => setNoChargeMode(true)}>

@@ -113,6 +113,8 @@ export function usePowerBank() {
 
   const resetSessionState = useCallback(() => {
     helloRef.current = null;
+    noChargeModeRef.current = true;
+    setNoChargeModeState(true);
     setStatus("idle");
     setHello(null);
     setBattery(null);
@@ -259,19 +261,20 @@ export function usePowerBank() {
       appendLog({
         at: new Date().toISOString(),
         direction: "INFO",
-        label: "Web HID pause-charge mode enabled",
+        label: "WebHID communication paused",
         hex: "",
       });
     } else {
       startBackgroundTasks(client, helloRef.current);
+      void refreshLive(client, helloRef.current, false);
       appendLog({
         at: new Date().toISOString(),
         direction: "INFO",
-        label: "WebHID background polling enabled",
+        label: "WebHID communication resumed",
         hex: "",
       });
     }
-  }, [appendLog, startBackgroundTasks, stopBackgroundTasks]);
+  }, [appendLog, refreshLive, startBackgroundTasks, stopBackgroundTasks]);
 
   const startSession = useCallback(async (transport: HidTransport, options: { silentRecovery?: boolean } = {}) => {
     setStatus("connecting");

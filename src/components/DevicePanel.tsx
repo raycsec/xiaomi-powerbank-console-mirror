@@ -92,13 +92,6 @@ export default function DevicePanel() {
             >
               {pb.status === "connecting" ? t("loading") : t("connect_button")}
             </button>
-            <button
-              type="button"
-              className={`ui-btn ${pb.noChargeMode ? "ui-btn--mode-on" : "ui-btn--mode-off"}`}
-              onClick={() => pb.setNoChargeMode(!pb.noChargeMode)}
-            >
-              {pb.noChargeMode ? t("webhid_mode_btn_on") : t("webhid_mode_btn_off")}
-            </button>
           </div>
         </div>
         {sessionAlertModal}

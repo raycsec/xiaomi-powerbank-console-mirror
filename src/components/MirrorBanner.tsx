@@ -4,6 +4,7 @@ import { UI_BADGE_VERSION } from "../config/version.js";
 import { useI18n } from "../context/I18nContext.js";
 
 const REPO_URL = "https://github.com/raycsec/xiaomi-powerbank-console-mirror";
+const UPSTREAM_URL = "https://powerbank.mieco.net/";
 
 export default function MirrorBanner() {
   const { pathname } = useLocation();
@@ -19,8 +20,8 @@ export default function MirrorBanner() {
             <span className="mirror-banner__ver-badge">{UI_BADGE_VERSION}</span>
             <span>
               | 原网址：{" "}
-              <a href="https://powerbank.mieco.net/" target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>
-                https:
+              <a href={UPSTREAM_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>
+                {UPSTREAM_URL}
               </a>{" "}
               · 此重构版本支持部分设备 Qi2.2 开启和关闭配置
             </span>
