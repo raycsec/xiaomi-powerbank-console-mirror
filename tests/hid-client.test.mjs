@@ -747,3 +747,107 @@ test("Cross-page detachSessionWithoutClosing avoids duplicate listeners and pres
   await page2Client.close();
   assert.equal(handlers.size, 0);
 });
+
+test("Opening second HidClient on same HIDDevice auto-detaches prior client and preserves WPB0525S timestamp even without explicit handshake", async () => {
+  let qi2Enabled = false;
+  let firstHelloTs = null;
+  let mismatchedHelloSeen = false;
+  const sn24 = new Uint8Array(24);
+  sn24.set(new TextEncoder().encode("TEST0525S00000009999"), 0);
+  const rawHidDevice = { vendorId: 0x2717, productId: 0x5116, opened: true };
+  const handlers = new Set();
+
+  const makeTransport = () => ({
+    kind: "webhid",
+    device: rawHidDevice,
+    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
+    async open() { rawHidDevice.opened = true; },
+    async close() { rawHidDevice.opened = false; },
+    onInputReport(fn) {
+      handlers.add(fn);
+      return () => handlers.delete(fn);
+    },
+    onDisconnect() {
+      return () => {};
+    },
+    async send(frame) {
+      const cmd = frame[1];
+      const emit = (respCmd, payload) => {
+        const resp = buildCommandFrame(respCmd, payload);
+        queueMicrotask(() => {
+          for (const fn of handlers) fn(resp);
+        });
+      };
+      if (cmd === CMD.HELLO) {
+        const rxTs = new DataView(frame.buffer, frame.byteOffset + 3, 4).getUint32(0, true);
+        if (firstHelloTs === null) firstHelloTs = rxTs;
+        else if (rxTs !== firstHelloTs) mismatchedHelloSeen = true;
+        const p = new Uint8Array(27);
+        p[0] = 10;
+        p.set(sn24, 2);
+        p[26] = 0;
+        emit(0x10, p);
+      } else if (cmd === CMD.GET_QI2_STATUS) {
+        emit(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0]));
+      } else if (cmd === CMD.GET_BATTERY_INFO) {
+        const p = new Uint8Array(18);
+        p[0] = 0;
+        p[1] = 1;
+        p[2] = 12;
+        p[4] = 99;
+        p[6] = 0x00;
+        p[11] = 0x12;
+        p[12] = 85;
+        p[14] = 0x14;
+        p[15] = 0x1e;
+        p[16] = 0x5c;
+        p[17] = 0xfe;
+        emit(0x11, p);
+      } else if (cmd === CMD.SET_QI2_ENCRYPTED) {
+        if (mismatchedHelloSeen) {
+          emit(0xf6, new Uint8Array([1]));
+          return;
+        }
+        const sent = frame.slice(3, 3 + frame[2]);
+        for (const target of [true, false]) {
+          const expected = await buildEncryptedQi2Payload({
+            snBytes: sn24,
+            timestamp: firstHelloTs,
+            health: 99,
+            cycles: 12,
+            enabled: target,
+          });
+          if (sent.length === expected.length && sent.every((b, i) => b === expected[i])) {
+            qi2Enabled = target;
+            emit(0xf6, new Uint8Array([0]));
+            return;
+          }
+        }
+        emit(0xf6, new Uint8Array([1]));
+      }
+    },
+  });
+
+  const clientA = new HidClient(makeTransport(), { consoleLog: false });
+  await clientA.open();
+  await clientA.handshake();
+  assert.equal(handlers.size, 1);
+
+  const clientB = new HidClient(makeTransport(), { consoleLog: false });
+  await clientB.open();
+  assert.equal(clientA.opened, false);
+  assert.equal(handlers.size, 1);
+
+  const resOn = await clientB.setQi2(true, ["encrypted"], {
+    commandDelayMs: 0,
+    readbackIntervalMs: 1,
+  });
+  assert.equal(resOn.status.enabled, true);
+  assert.equal(mismatchedHelloSeen, false);
+  assert.equal(clientB.initialHelloTimestamp, firstHelloTs);
+  assert.equal(clientB.lastBatteryInfo?.current, -420);
+  assert.equal(clientB.lastBatteryInfo?.chargeState, 0);
+
+  await clientB.close();
+  assert.equal(handlers.size, 0);
+});

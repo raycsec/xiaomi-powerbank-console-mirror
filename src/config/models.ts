@@ -1,6 +1,72 @@
-import type { PowerBankModelConfig } from "../types/domain.js";
+import type {
+  ModelCapabilities,
+  PowerBankModelConfig,
+  Qi2Mode,
+  Qi2ProtocolId,
+} from "../types/domain.js";
+import { CMD } from "../protocol/constants.js";
 
 export const DEFAULT_TEMP_RANGE = "-20℃~60℃";
+export const DEFAULT_MAX_CELLS = 8;
+
+const BASE_COMMANDS: readonly number[] = [
+  CMD.HELLO,
+  CMD.GET_BATTERY_INFO,
+  CMD.GET_CELL_STATUS,
+  CMD.GET_HISTORY,
+  CMD.GET_BATTERY_ID,
+  CMD.DISCONNECT,
+];
+
+interface CapabilitySeed {
+  qi2Mode?: Qi2Mode;
+  qi2Protocols?: Qi2ProtocolId[];
+  allowDisable?: boolean;
+  supportsTempModelQuery?: boolean;
+  historyMinTimestamp?: number;
+  crcExempt?: boolean;
+  locksInitialHelloTimestamp?: boolean;
+  requiresFirstTimeWirelessWake?: boolean;
+  supportsHistory?: boolean;
+  maxCells?: number;
+  hasCellSn?: boolean;
+}
+
+function buildCapabilities(seed: CapabilitySeed = {}): ModelCapabilities {
+  const qi2Mode = seed.qi2Mode ?? "none";
+  const qi2Protocols = seed.qi2Protocols ?? [];
+  const allowDisable = seed.allowDisable ?? false;
+  const supportsTempModelQuery = Boolean(seed.supportsTempModelQuery);
+  const supportsHistory = seed.supportsHistory ?? true;
+  const hasCellSn = seed.hasCellSn ?? true;
+
+  const commands: number[] = [
+    CMD.HELLO,
+    CMD.GET_BATTERY_INFO,
+    CMD.GET_CELL_STATUS,
+    CMD.DISCONNECT,
+  ];
+  if (supportsHistory) commands.push(CMD.GET_HISTORY);
+  if (hasCellSn) commands.push(CMD.GET_BATTERY_ID);
+  if (supportsTempModelQuery) commands.push(CMD.GET_CELL_TEMP_MODEL);
+  if (qi2Mode !== "none") {
+    commands.push(CMD.GET_QI2_STATUS);
+    if (qi2Protocols.includes("legacy")) commands.push(CMD.SET_QI2_LEGACY);
+    if (qi2Protocols.includes("encrypted")) commands.push(CMD.SET_QI2_ENCRYPTED);
+  }
+
+  return {
+    qi2: { mode: qi2Mode, protocols: [...qi2Protocols], allowDisable },
+    supportsTempModelQuery,
+    historyMinTimestamp: seed.historyMinTimestamp ?? 0,
+    crcExempt: Boolean(seed.crcExempt),
+    locksInitialHelloTimestamp: Boolean(seed.locksInitialHelloTimestamp),
+    requiresFirstTimeWirelessWake: Boolean(seed.requiresFirstTimeWirelessWake),
+    supportsHistory,
+    maxCells: seed.maxCells ?? DEFAULT_MAX_CELLS,
+    supportedCommands: commands,
+  };
+}
 
 export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
   {
@@ -10,11 +76,11 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi UltraThin Magnetic Power Bank 10000 25W",
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: {
-      qi2: { mode: "enabled", protocols: ["legacy", "encrypted"], allowDisable: true },
-      supportsTempModelQuery: false,
-      historyMinTimestamp: 0,
-    },
+    capabilities: buildCapabilities({
+      qi2Mode: "enabled",
+      qi2Protocols: ["legacy", "encrypted"],
+      allowDisable: true,
+    }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -24,11 +90,12 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi UltraThin Magnetic Power Bank 10000 25W",
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: {
-      qi2: { mode: "enabled", protocols: ["legacy", "encrypted"], allowDisable: true },
+    capabilities: buildCapabilities({
+      qi2Mode: "enabled",
+      qi2Protocols: ["legacy", "encrypted"],
+      allowDisable: true,
       supportsTempModelQuery: true,
-      historyMinTimestamp: 0,
-    },
+    }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -38,11 +105,12 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi UltraThin Magnetic Power Bank 10000 25W",
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: {
-      qi2: { mode: "enabled", protocols: ["encrypted"], allowDisable: true },
+    capabilities: buildCapabilities({
+      qi2Mode: "enabled",
+      qi2Protocols: ["encrypted"],
+      allowDisable: true,
       supportsTempModelQuery: true,
-      historyMinTimestamp: 0,
-    },
+    }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -52,11 +120,13 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi UltraThin Magnetic Power Bank 5000 25W",
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: {
-      qi2: { mode: "enabled", protocols: ["encrypted"], allowDisable: true },
-      supportsTempModelQuery: false,
-      historyMinTimestamp: 0,
-    },
+    capabilities: buildCapabilities({
+      qi2Mode: "enabled",
+      qi2Protocols: ["encrypted"],
+      allowDisable: true,
+      locksInitialHelloTimestamp: true,
+      requiresFirstTimeWirelessWake: true,
+    }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -66,11 +136,11 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Magnetic Power Bank 10000 with Built-in Stand 2026",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: {
-      qi2: { mode: "none", protocols: [], allowDisable: false },
-      supportsTempModelQuery: false,
+    capabilities: buildCapabilities({
       historyMinTimestamp: 1772323200,
-    },
+      crcExempt: true,
+      hasCellSn: false,
+    }),
     display: { showInModelList: true, showSerialNumber: false, showCellSerialNumber: false, maxTemperatureSensors: 1 },
   },
   {
@@ -80,11 +150,11 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Magnetic Power Bank 10000 25W (Integrated Cable) 2027",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: {
-      qi2: { mode: "experimental", protocols: ["encrypted", "legacy"], allowDisable: true },
-      supportsTempModelQuery: false,
-      historyMinTimestamp: 0,
-    },
+    capabilities: buildCapabilities({
+      qi2Mode: "experimental",
+      qi2Protocols: ["encrypted", "legacy"],
+      allowDisable: true,
+    }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -94,7 +164,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 45W Boost (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -104,7 +174,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi 67W Power Bank 20000 (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -114,7 +184,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 (Integrated Cable) 2027",
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -124,7 +194,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -134,7 +204,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 10000 (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -144,7 +214,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 10000 (Integrated Cable) 2027",
     connection: "C1",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -154,7 +224,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi 67W Power Bank 10000 (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -164,7 +234,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 10000 55W (Retractable Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -174,7 +244,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 10000 (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -184,7 +254,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 22.5W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -194,7 +264,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank Pro 25000 250W",
     connection: "C2",
     tempRange: "-20℃~70℃",
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -204,7 +274,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi 3-in-1 Power Bank 10000 67W",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: false, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities(),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -214,7 +284,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 100W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -224,7 +294,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 60W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -234,7 +304,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 10000 55W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -244,7 +314,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Magnetic Power Bank 10000 27W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -254,7 +324,7 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 20000 30W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
   {
@@ -264,10 +334,52 @@ export const POWER_BANK_MODELS: PowerBankModelConfig[] = [
     nameEn: "Xiaomi Power Bank 10000 30W (Integrated Cable)",
     connection: "C2",
     tempRange: DEFAULT_TEMP_RANGE,
-    capabilities: { qi2: { mode: "none", protocols: [], allowDisable: false }, supportsTempModelQuery: true, historyMinTimestamp: 0 },
+    capabilities: buildCapabilities({ supportsTempModelQuery: true }),
     display: { showInModelList: true, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   },
 ];
+
+const MODEL_BY_ID = new Map<number, PowerBankModelConfig>();
+const MODEL_BY_CODE = new Map<string, PowerBankModelConfig>();
+
+for (const entry of POWER_BANK_MODELS) {
+  if (typeof entry.id === "number" && !MODEL_BY_ID.has(entry.id)) {
+    MODEL_BY_ID.set(entry.id, entry);
+  }
+  if (entry.model && !MODEL_BY_CODE.has(entry.model)) {
+    MODEL_BY_CODE.set(entry.model, entry);
+  }
+}
+
+const VISIBLE_MODELS: PowerBankModelConfig[] = (() => {
+  const seen = new Set<string>();
+  return POWER_BANK_MODELS.filter((m) => {
+    if (!m.display.showInModelList) return false;
+    const key = `${m.model}|${m.name}|${m.connection}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+})();
+
+const QI2_MODEL_GROUPS: {
+  supported: PowerBankModelConfig[];
+  experimental: PowerBankModelConfig[];
+  unsupportedFirmware: PowerBankModelConfig[];
+} = (() => {
+  const seen = new Set<string>();
+  const dedup = (predicate: (m: PowerBankModelConfig) => boolean): PowerBankModelConfig[] =>
+    POWER_BANK_MODELS.filter((m) => {
+      if (!predicate(m) || seen.has(m.model)) return false;
+      seen.add(m.model);
+      return true;
+    });
+  return {
+    supported: dedup((m) => m.capabilities.qi2.mode === "enabled"),
+    experimental: dedup((m) => m.capabilities.qi2.mode === "experimental"),
+    unsupportedFirmware: dedup((m) => m.capabilities.qi2.mode === "unsupported_firmware"),
+  };
+})();
 
 export function createUnknownModelConfig(
   modelId: number | null | undefined,
@@ -282,11 +394,12 @@ export function createUnknownModelConfig(
     connection: "--",
     tempRange: DEFAULT_TEMP_RANGE,
     isUnknown: true,
-    capabilities: {
-      qi2: { mode: "experimental", protocols: ["encrypted", "legacy"], allowDisable: true },
+    capabilities: buildCapabilities({
+      qi2Mode: "experimental",
+      qi2Protocols: ["encrypted", "legacy"],
+      allowDisable: true,
       supportsTempModelQuery: (modelId ?? 0) > 15,
-      historyMinTimestamp: 0,
-    },
+    }),
     display: { showInModelList: false, showSerialNumber: true, showCellSerialNumber: true, maxTemperatureSensors: null },
   };
 }
@@ -300,12 +413,12 @@ export function findModelById(id: number | string | null | undefined): PowerBank
     numId = id;
   }
   if (numId === null) return null;
-  return POWER_BANK_MODELS.find((m) => m.id === numId) || null;
+  return MODEL_BY_ID.get(numId) || null;
 }
 
 export function findModelByCode(modelCode: string | null | undefined): PowerBankModelConfig | null {
   if (typeof modelCode !== "string" || !modelCode) return null;
-  return POWER_BANK_MODELS.find((m) => m.model === modelCode) || null;
+  return MODEL_BY_CODE.get(modelCode) || null;
 }
 
 export function resolveModelConfig(
@@ -316,8 +429,30 @@ export function resolveModelConfig(
   return findModelById(modelId) || findModelByCode(modelCode) || createUnknownModelConfig(numId, modelCode);
 }
 
+export function getModelCapabilities(
+  modelOrId: PowerBankModelConfig | number | null | undefined,
+): ModelCapabilities {
+  if (modelOrId && typeof modelOrId === "object") {
+    return modelOrId.capabilities;
+  }
+  if (typeof modelOrId === "number") {
+    return resolveModelConfig(modelOrId).capabilities;
+  }
+  return {
+    qi2: { mode: "none", protocols: [], allowDisable: false },
+    supportsTempModelQuery: false,
+    historyMinTimestamp: 0,
+    crcExempt: false,
+    locksInitialHelloTimestamp: false,
+    requiresFirstTimeWirelessWake: false,
+    supportsHistory: true,
+    maxCells: DEFAULT_MAX_CELLS,
+    supportedCommands: BASE_COMMANDS,
+  };
+}
+
 export function getVisibleModels(): PowerBankModelConfig[] {
-  return POWER_BANK_MODELS.filter((m) => m.display.showInModelList);
+  return VISIBLE_MODELS;
 }
 
 export function getQi2ModelGroups(): {
@@ -325,16 +460,5 @@ export function getQi2ModelGroups(): {
   experimental: PowerBankModelConfig[];
   unsupportedFirmware: PowerBankModelConfig[];
 } {
-  const seen = new Set<string>();
-  const dedup = (predicate: (m: PowerBankModelConfig) => boolean): PowerBankModelConfig[] =>
-    POWER_BANK_MODELS.filter((m) => {
-      if (!predicate(m) || seen.has(m.model)) return false;
-      seen.add(m.model);
-      return true;
-    });
-  return {
-    supported: dedup((m) => m.capabilities.qi2.mode === "enabled"),
-    experimental: dedup((m) => m.capabilities.qi2.mode === "experimental"),
-    unsupportedFirmware: dedup((m) => m.capabilities.qi2.mode === "unsupported_firmware"),
-  };
+  return QI2_MODEL_GROUPS;
 }

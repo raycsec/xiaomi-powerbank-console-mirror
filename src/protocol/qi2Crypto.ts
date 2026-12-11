@@ -5,6 +5,17 @@ const QI2_CCM_TAG_LENGTH = 4;
 const DIR_HOST_TO_DEVICE = 0x48;
 const DIR_DEVICE_TO_HOST = 0x44;
 
+let cachedRootHmacKey: { subtle: SubtleCrypto; promise: Promise<CryptoKey> } | null = null;
+
+function getRootHmacKey(subtle: SubtleCrypto): Promise<CryptoKey> {
+  if (cachedRootHmacKey && cachedRootHmacKey.subtle === subtle) {
+    return cachedRootHmacKey.promise;
+  }
+  const promise = subtle.importKey("raw", ROOT_KEY_BYTES, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  cachedRootHmacKey = { subtle, promise };
+  return promise;
+}
+
 export interface Qi2EncryptInput {
   snBytes: Uint8Array | string;
   timestamp: number;
@@ -69,13 +80,13 @@ async function deriveSessionKeyBytes(
   if (!subtle) throw new Error("Web Crypto API is unavailable");
 
   const material = new Uint8Array(12);
-  const tail = keySn.slice(Math.max(0, keySn.length - 8));
+  const tail = keySn.subarray(Math.max(0, keySn.length - 8));
   material.set(tail, 8 - tail.length);
   new DataView(material.buffer).setUint32(8, timestamp, false);
 
-  const hmacKey = await subtle.importKey("raw", ROOT_KEY_BYTES, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const hmacKey = await getRootHmacKey(subtle);
   const mac = await subtle.sign("HMAC", hmacKey, material);
-  return new Uint8Array(mac).slice(0, 16);
+  return new Uint8Array(mac, 0, 16);
 }
 
 export async function buildEncryptedQi2Payload({

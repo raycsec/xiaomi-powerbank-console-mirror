@@ -2,8 +2,8 @@
   "use strict";
 
   var pack = {
-    testSiteVersion: "v43-0525s-test.1",
-    protocolVersion: "0525s-proto-2026.12.10-v43",
+    testSiteVersion: "v44-0525s-test.1",
+    protocolVersion: "0525s-proto-2026.12.12-v44",
     testSitePath: "/0525s-test",
     targetModels: ["WPB0525S"],
     targetModelIds: [10],

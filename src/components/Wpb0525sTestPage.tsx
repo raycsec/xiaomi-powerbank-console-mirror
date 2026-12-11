@@ -10,6 +10,8 @@ import {
   type Wpb0525sExecutionSummary,
   type Wpb0525sTestPack,
 } from "../services/wpb0525sPack.js";
+import { downloadJsonFile } from "../utils/downloadFile.js";
+import ProtocolLogList from "./ProtocolLogList.js";
 
 export default function Wpb0525sTestPage() {
   const [pack, setPack] = useState<Wpb0525sTestPack>(() => getLoadedWpb0525sTestPack());
@@ -85,7 +87,7 @@ export default function Wpb0525sTestPage() {
       setSummary(execSummary);
 
       try {
-        setBattery(await client.getBatteryInfo());
+        setBattery(client.lastBatteryInfo ?? (await client.getBatteryInfo()));
       } catch {}
       const finalStatus = execSummary.results[0]?.status || (await client.getQi2Status().catch(() => null));
       if (finalStatus) setQi2Status(finalStatus);
@@ -98,6 +100,7 @@ export default function Wpb0525sTestPage() {
             : "MPP 25W 已关闭"
           : `失败：${execSummary.results[0]?.detail || "写入被拒绝"}`,
       });
+
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       collected.push({ at: new Date().toISOString(), direction: "ERROR", label: msg, hex: "" });
@@ -126,13 +129,7 @@ export default function Wpb0525sTestPage() {
     };
     const payload =
       typeof pack.formatApiOutput === "function" ? pack.formatApiOutput("/0525s-test/export", raw) : raw;
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `wpb0525s-qi2-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJsonFile(payload, `wpb0525s-mpp25w-${Date.now()}.json`);
   };
 
   const liveChgState = battery?.chargeState ?? hello?.chargeState ?? null;
@@ -241,7 +238,7 @@ export default function Wpb0525sTestPage() {
 
       <div className="card">
         <div className="card-head-row" style={{ marginBottom: 10 }}>
-          <div className="card-title-base">通信日志</div>
+          <div className="card-title-base">通讯日志</div>
           <div style={{ display: "flex", gap: 8 }}>
             <button
               type="button"
@@ -256,21 +253,7 @@ export default function Wpb0525sTestPage() {
             </button>
           </div>
         </div>
-        <div ref={logBoxRef} className="proto-log-box">
-          {logs.length ? (
-            logs.map((l, idx) => (
-              <div key={idx} className="proto-log-row">
-                <span className={`proto-dir ${l.direction === "TX" ? "proto-dir--tx" : l.direction === "RX" ? "proto-dir--rx" : l.direction === "INFO" ? "proto-dir--info" : "proto-dir--err"}`}>
-                  {l.direction}
-                </span>
-                <span className="proto-label">{l.label}</span>
-                <span className="proto-hex mono">{l.hex}</span>
-              </div>
-            ))
-          ) : (
-            <div className="card-subtitle">暂无通信记录</div>
-          )}
-        </div>
+        <ProtocolLogList boxRef={logBoxRef} logs={logs} emptyText="暂无通讯记录" />
       </div>
     </div>
   );

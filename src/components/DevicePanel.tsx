@@ -1,12 +1,16 @@
-import type { CellStatus, HistoryEntry } from "../types/domain.js";
-import React, { useState } from "react";
+import type { CellStatus, HidLogEntry, HistoryEntry, LogFilterLevel } from "../types/domain.js";
+import { filterLogsByLevel } from "../hid/LogRingBuffer.js";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useI18n } from "../context/I18nContext.js";
 import { usePowerBank } from "../hooks/usePowerBank.js";
 import { resolvePrimaryCellModel } from "../protocol/cellIdentity.js";
 import { CHARGE_STATE_KEYS, FAULT_KEYS } from "../protocol/constants.js";
+import { APP_VERSION } from "../config/version.js";
+import { downloadTextFile } from "../utils/downloadFile.js";
 import { formatLocalDateTime } from "../utils/formatTime.js";
 import CopyableText from "./CopyableText.js";
+import ProtocolLogList from "./ProtocolLogList.js";
 import Qi2Card from "./Qi2Card.js";
 
 export default function DevicePanel() {
@@ -14,6 +18,8 @@ export default function DevicePanel() {
   const pb = usePowerBank();
   const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [logsVisible, setLogsVisible] = useState(false);
+  const [logFilter, setLogFilter] = useState<LogFilterLevel>("ALL");
 
   const modelCfg = pb.hello?.modelConfig;
   const displayCfg = modelCfg?.display || { showSerialNumber: true, showCellSerialNumber: true };
@@ -27,6 +33,38 @@ export default function DevicePanel() {
   const liveChargeState = pb.battery?.chargeState ?? pb.hello?.chargeState ?? 0;
   const isNoChargeUsbState = liveChargeState === 0;
 
+  const cellDeltaMv = useMemo(() => {
+    if (pb.cells.length < 2) return null;
+    const voltages = pb.cells.map((c) => c.voltage).filter((v) => Number.isFinite(v) && v > 0);
+    if (voltages.length < 2) return null;
+    return Math.max(...voltages) - Math.min(...voltages);
+  }, [pb.cells]);
+
+  const filteredLogs = useMemo(() => filterLogsByLevel(pb.logs, logFilter), [pb.logs, logFilter]);
+
+  const livePowerWatts = useMemo(() => {
+    if (!pb.battery) return null;
+    const w = (pb.battery.voltage / 1000) * (Math.abs(pb.battery.current) / 1000);
+    return w.toFixed(2);
+  }, [pb.battery]);
+
+  useEffect(() => {
+    if (!pb.isConnected) {
+      setLogsVisible(false);
+    }
+  }, [pb.isConnected]);
+
+  useEffect(() => {
+    if (!confirmDisconnectOpen && !pb.sessionAlert) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (confirmDisconnectOpen && !disconnecting) setConfirmDisconnectOpen(false);
+      if (pb.sessionAlert) pb.dismissSessionAlert();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmDisconnectOpen, disconnecting, pb.dismissSessionAlert, pb.sessionAlert]);
+
   const handleConfirmDisconnect = async () => {
     setDisconnecting(true);
     try {
@@ -35,6 +73,31 @@ export default function DevicePanel() {
       setDisconnecting(false);
       setConfirmDisconnectOpen(false);
     }
+  };
+
+  const handleDownloadLogs = () => {
+    const nowIso = new Date().toISOString();
+    const modelCode = modelCfg?.model || "xiaomi-powerbank";
+    const headerLines = [
+      `Xiaomi Power Bank Console ${APP_VERSION}`,
+      `ExportedAt: ${nowIso}`,
+      `Model: ${modelCode} (ID=${pb.hello?.modelId ?? "--"})`,
+      `Name: ${modelCfg?.name ?? "--"}`,
+      `SerialNumber: ${displayCfg.showSerialNumber ? pb.hello?.serialNumber || "--" : "--"}`,
+      `ChargeState: ${t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")} (${liveChargeState})`,
+      `MPP25W: ${pb.qi2Status ? (pb.qi2Status.enabled ? "ON" : "OFF") : "--"}`,
+      pb.battery
+        ? `Battery: ${pb.battery.level}% | Health ${pb.battery.health}% | Cycles ${pb.battery.cycleCount} | ${(pb.battery.voltage / 1000).toFixed(2)}V | ${pb.battery.current}mA | ${livePowerWatts ?? "0.00"}W | ${pb.battery.temperature}C`
+        : "Battery: --",
+      cellDeltaMv != null ? `CellDelta: ${cellDeltaMv} mV` : "CellDelta: --",
+      "",
+      `=== Communication Logs (${pb.logs.length}) ===`,
+    ];
+    const logLines = pb.logs.map((entry: HidLogEntry) =>
+      `[${entry.at}] [${entry.direction}] ${entry.label}${entry.hex ? ` | ${entry.hex}` : ""}`,
+    );
+    const stamp = nowIso.replace(/[:.]/g, "-");
+    downloadTextFile([...headerLines, ...logLines, ""].join("\n"), `${modelCode}-logs-${stamp}.log`);
   };
 
   const sessionAlertModal = pb.sessionAlert ? (
@@ -62,7 +125,7 @@ export default function DevicePanel() {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card">
-          <div className="card-head-row" style={{ alignItems: "flex-start" }}>
+          <div className="card-head-row" style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
             <div>
               <div className="card-title-base">{t("empty_title")}</div>
               <p className="card-subtitle" style={{ marginTop: 4 }}>{t("empty_desc")}</p>
@@ -71,15 +134,24 @@ export default function DevicePanel() {
           </div>
           <div className="steps-grid" style={{ marginTop: 16 }}>
             <div className="step-item">
-              <div className="step-title">{t("how_step1_title")}</div>
+              <div className="step-head">
+                <span className="step-badge">1</span>
+                <div className="step-title">{t("how_step1_title")}</div>
+              </div>
               <div className="step-desc">{t("how_step1_desc")}</div>
             </div>
             <div className="step-item">
-              <div className="step-title">{t("how_step2_title")}</div>
+              <div className="step-head">
+                <span className="step-badge">2</span>
+                <div className="step-title">{t("how_step2_title")}</div>
+              </div>
               <div className="step-desc">{t("how_step2_desc")}</div>
             </div>
             <div className="step-item">
-              <div className="step-title">{t("how_step3_title")}</div>
+              <div className="step-head">
+                <span className="step-badge">3</span>
+                <div className="step-title">{t("how_step3_title")}</div>
+              </div>
               <div className="step-desc">{t("how_step3_desc")}</div>
             </div>
           </div>
@@ -99,10 +171,14 @@ export default function DevicePanel() {
     );
   }
 
+  const socPercent = Math.max(0, Math.min(100, pb.battery?.level ?? 0));
+  const socTone = socPercent < 10 ? "low" : socPercent < 25 ? "warn" : "ok";
+  const deltaTone = cellDeltaMv == null ? "green" : cellDeltaMv <= 30 ? "green" : cellDeltaMv <= 80 ? "amber" : "red";
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card">
-        <div className="card-head-row">
+        <div className="card-head-row" style={{ flexWrap: "wrap" }}>
           <div>
             <div className="card-title-lg">{lang === "en" ? modelCfg?.nameEn : modelCfg?.name}</div>
             <div className="card-subtitle" style={{ marginTop: 4 }}>
@@ -135,6 +211,9 @@ export default function DevicePanel() {
           <div className="kpi-item">
             <div className="kpi-label">{t("field_battery_level")}</div>
             <div className="kpi-value">{pb.battery?.level ?? "--"}%</div>
+            <div className="kpi-meter" aria-hidden="true">
+              <span className={`kpi-meter__fill kpi-meter__fill--${socTone}`} style={{ width: `${socPercent}%` }} />
+            </div>
           </div>
           <div className="kpi-item">
             <div className="kpi-label">{t("field_battery_health")}</div>
@@ -162,7 +241,9 @@ export default function DevicePanel() {
           <div className="kv-row">
             <span className="kv-label">{t("field_total_voltage")}</span>
             <span className="kv-value mono">
-              {pb.battery ? `${(pb.battery.voltage / 1000).toFixed(2)} V / ${pb.battery.current} mA` : "--"}
+              {pb.battery
+                ? `${(pb.battery.voltage / 1000).toFixed(2)} V · ${pb.battery.current} mA · ${livePowerWatts} W`
+                : "--"}
             </span>
           </div>
           <div className="kv-row">
@@ -235,7 +316,12 @@ export default function DevicePanel() {
 
       <div className="card">
         <div className="card-head-row" style={{ marginBottom: 12 }}>
-          <div className="card-title-base">{t("section_cells")}</div>
+          <div className="card-title-base" style={{ margin: 0 }}>{t("section_cells")}</div>
+          {cellDeltaMv != null && (
+            <span className={`pill pill--${deltaTone}`}>
+              {t("cell_delta_badge", { delta: cellDeltaMv })}
+            </span>
+          )}
         </div>
         <div className="cell-grid">
           {pb.cells.map((cell: CellStatus) => {
@@ -245,7 +331,10 @@ export default function DevicePanel() {
             return (
               <div key={cell.index} className="cell-card">
                 <div className="cell-card__head">
-                  <strong>#{cell.index}</strong>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <strong>#{cell.index}</strong>
+                    {parsed?.repurposing && <span className="pill pill--amber">{t("cell_repurposed_badge")}</span>}
+                  </div>
                   <span className="mono">{(cell.voltage / 1000).toFixed(2)} V</span>
                 </div>
                 <div className="cell-metrics-3">
@@ -307,7 +396,7 @@ export default function DevicePanel() {
 
       <div className="card">
         <div className="card-head-row" style={{ marginBottom: 12 }}>
-          <div className="card-title-base">{t("tab_history")}</div>
+          <div className="card-title-base" style={{ margin: 0 }}>{t("tab_history")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className="card-subtitle">
               {t("history_total_count", { count: pb.history.length })}
@@ -351,6 +440,67 @@ export default function DevicePanel() {
             </table>
           </div>
         )}
+      </div>
+
+      {logsVisible && (
+        <div className="card">
+          <div className="card-head-row" style={{ marginBottom: 12, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div className="card-title-base" style={{ margin: 0 }}>{t("tab_protocol")}</div>
+              <span className="pill pill--gray">{t("history_total_count", { count: filteredLogs.length })}</span>
+              <div className="log-filter-group" role="tablist">
+                {(
+                  [
+                    ["ALL", t("protocol_filter_all")],
+                    ["TX", "TX"],
+                    ["RX", "RX"],
+                    ["INFO", "INFO"],
+                    ["ERROR", t("protocol_filter_err")],
+                  ] as const
+                ).map(([lvl, label]) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`log-filter-btn ${logFilter === lvl ? "is-active" : ""}`}
+                    onClick={() => setLogFilter(lvl)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="ui-btn ui-btn--neutral ui-btn--sm"
+                disabled={!pb.logs.length}
+                onClick={handleDownloadLogs}
+              >
+                {t("protocol_download_file")}
+              </button>
+              <button
+                type="button"
+                className="ui-btn ui-btn--neutral ui-btn--sm"
+                disabled={!pb.logs.length}
+                onClick={pb.clearLogs}
+              >
+                {t("protocol_clear")}
+              </button>
+            </div>
+          </div>
+          <ProtocolLogList logs={filteredLogs} emptyText={t("protocol_empty")} />
+        </div>
+      )}
+
+      <div className="bottom-log-toggle">
+        <button
+          type="button"
+          className="ui-btn ui-btn--neutral ui-btn--sm"
+          aria-expanded={logsVisible}
+          onClick={() => setLogsVisible((v) => !v)}
+        >
+          {logsVisible ? t("protocol_hide_btn") : t("protocol_show_btn")}
+        </button>
       </div>
 
       {confirmDisconnectOpen && (

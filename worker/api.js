@@ -6,7 +6,7 @@ const authSessionMemory = new Map();
 const AUTH_CACHE_TTL_MS = 30_000;
 let tablesInitialized = false;
 
-export const WORKER_MAIN_0525S_PROTOCOL_VERSION = "0525s-proto-2026.12.10-v43";
+export const WORKER_MAIN_0525S_PROTOCOL_VERSION = "0525s-proto-2026.12.12-v44";
 
 export function parseCookie(cookieHeader, name) {
   if (!cookieHeader) return null;

@@ -1,13 +1,20 @@
 import type { Qi2ProtocolId, Qi2Status, Qi2StrategyResult } from "../types/domain.js";
 import type { HidClient } from "../hid/HidClient.js";
+import { getModelCapabilities } from "../config/models.js";
 import { CMD, RESP, TIMEOUT_MS } from "./constants.js";
+import { buildHelloFrame, buildHelloFrameWithTimestamp } from "./codec.js";
 import {
-  decodeBatteryInfo,
-  decodeHelloResponse,
-  decodeQi2Status,
-  decodeQi2WriteResponse,
-} from "./decoders.js";
-import { buildHelloFrame } from "./codec.js";
+  createBatteryInfoCommand,
+  createQi2EncryptedWriteCommand,
+  createQi2LegacyWriteCommand,
+  createQi2StatusCommand,
+} from "./commands.js";
+import { decodeHelloResponse } from "./decoders.js";
+import {
+  HidActiveFaultError,
+  Qi2ReadbackMismatchError,
+  Qi2WriteRejectedError,
+} from "./errors.js";
 import { buildEncryptedQi2Payload } from "./qi2Crypto.js";
 
 export interface Qi2ExecuteOptions {
@@ -36,13 +43,14 @@ export async function pollQi2Status(
 ): Promise<{ settled: boolean; attempts: number; status: Qi2Status | null }> {
   const retries = options.readbackRetries ?? TIMEOUT_MS.QI2_READBACK_RETRIES;
   const intervalMs = options.readbackIntervalMs ?? TIMEOUT_MS.QI2_READBACK_INTERVAL;
+  const statusCmd = createQi2StatusCommand();
   let lastStatus: Qi2Status | null = null;
 
   for (let attempt = 0; attempt < retries; attempt += 1) {
+    if (!client.opened) break;
     if (attempt > 0 && intervalMs > 0) await sleep(intervalMs);
     try {
-      const payload = await client.requestUnlocked(CMD.GET_QI2_STATUS, RESP.QI2_STATUS, TIMEOUT_MS.COMMAND);
-      lastStatus = decodeQi2Status(payload);
+      lastStatus = await client.executeUnlocked(statusCmd);
       if (lastStatus.success && lastStatus.enabled === targetEnabled) {
         return { settled: true, attempts: attempt + 1, status: lastStatus };
       }
@@ -57,29 +65,20 @@ export const legacyQi2Strategy: Qi2Strategy = {
   id: "legacy",
   async execute(client: HidClient, targetEnabled: boolean, options: Qi2ExecuteOptions = {}): Promise<Qi2StrategyResult> {
     const commandDelayMs = options.commandDelayMs ?? 150;
-    const before = decodeQi2Status(
-      await client.requestUnlocked(CMD.GET_QI2_STATUS, RESP.QI2_STATUS, TIMEOUT_MS.COMMAND),
-    );
+    const before = await client.executeUnlocked(createQi2StatusCommand());
     if (!options.forceWrite && before.success && before.enabled === targetEnabled) {
       return { protocol: "legacy", skipped: true, status: before, attempts: 0 };
     }
 
     if (commandDelayMs > 0) await sleep(commandDelayMs);
-    const writeResp = decodeQi2WriteResponse(
-      await client.requestUnlocked(
-        CMD.SET_QI2_LEGACY,
-        RESP.SET_QI2_LEGACY,
-        TIMEOUT_MS.QI2_LEGACY_WRITE,
-        new Uint8Array([targetEnabled ? 1 : 0]),
-      ),
-    );
+    const writeResp = await client.executeUnlocked(createQi2LegacyWriteCommand(targetEnabled));
     if (!writeResp.success) {
-      throw new Error(`Legacy MPP 25W write rejected (status=${writeResp.statusCode})`);
+      throw new Qi2WriteRejectedError("legacy", writeResp.statusCode);
     }
 
     const poll = await pollQi2Status(client, targetEnabled, options);
     if (!poll.settled || !poll.status) {
-      throw new Error("MPP 25W read-back mismatch after legacy write");
+      throw new Qi2ReadbackMismatchError("legacy", poll.attempts);
     }
     return {
       protocol: "legacy",
@@ -100,30 +99,28 @@ export const encryptedQi2Strategy: Qi2Strategy = {
     let timestamp: number;
     let modelId: number | null = null;
 
-    const lockedTs = client.initialHelloTimestamp ?? client.qi2Session?.timestamp;
+    const lockedTs = client.getLockedHelloTimestamp() ?? client.qi2Session?.timestamp;
     if (client.qi2Session?.snBytes?.length && typeof lockedTs === "number" && Number.isInteger(lockedTs)) {
       snBytes = client.qi2Session.snBytes;
       modelId = client.qi2Session.modelId;
-      timestamp = modelId === 10 && client.initialHelloTimestamp !== null ? client.initialHelloTimestamp : lockedTs;
+      const locksTs = getModelCapabilities(modelId).locksInitialHelloTimestamp;
+      timestamp = locksTs && client.initialHelloTimestamp !== null ? client.initialHelloTimestamp : lockedTs;
     } else {
-      const { frame: helloFrame, timestamp: freshTs } = buildHelloFrame();
+      const existingDeviceTs = client.getLockedHelloTimestamp();
+      const built = existingDeviceTs !== null
+        ? { frame: buildHelloFrameWithTimestamp(existingDeviceTs), timestamp: existingDeviceTs }
+        : buildHelloFrame();
       const helloPayload = await client.requestRawUnlocked(
         CMD.HELLO,
         RESP.HELLO,
         TIMEOUT_MS.HELLO,
-        helloFrame,
+        built.frame,
         "Hello (MPP 25W session)",
       );
       const hello = decodeHelloResponse(helloPayload);
       snBytes = hello.snBytes;
-      timestamp = freshTs;
       modelId = hello.modelId;
-      client.qi2Session = {
-        timestamp,
-        snBytes: hello.snBytes,
-        modelId: hello.modelId,
-        chargeState: hello.chargeState,
-      };
+      timestamp = client.latchHelloSession(built.timestamp, hello);
     }
 
     if (!snBytes.length) {
@@ -131,22 +128,19 @@ export const encryptedQi2Strategy: Qi2Strategy = {
     }
 
     if (commandDelayMs > 0) await sleep(commandDelayMs);
-    const before = decodeQi2Status(
-      await client.requestUnlocked(CMD.GET_QI2_STATUS, RESP.QI2_STATUS, TIMEOUT_MS.COMMAND),
-    );
+    const before = await client.executeUnlocked(createQi2StatusCommand());
     if (!options.forceWrite && before.success && before.enabled === targetEnabled) {
       return { protocol: "encrypted", skipped: true, status: before, attempts: 0 };
     }
 
     if (commandDelayMs > 0) await sleep(commandDelayMs);
-    const battery = decodeBatteryInfo(
-      await client.requestUnlocked(CMD.GET_BATTERY_INFO, RESP.BATTERY_INFO, TIMEOUT_MS.COMMAND),
-    );
+    const battery = await client.executeUnlocked(createBatteryInfoCommand());
+    client.recordBatteryInfo(battery);
     if (!battery.success) {
       throw new Error(`Battery info query failed (status=${battery.statusCode})`);
     }
     if (targetEnabled && !options.ignoreFault && battery.faultType !== 0) {
-      throw new Error(`Device reports active fault (code=${battery.faultType})`);
+      throw new HidActiveFaultError(battery.faultType);
     }
 
     const sendEncryptedWrite = async (ts: number, sn: Uint8Array) => {
@@ -158,19 +152,13 @@ export const encryptedQi2Strategy: Qi2Strategy = {
         enabled: targetEnabled,
       });
       if (commandDelayMs > 0) await sleep(commandDelayMs);
-      return decodeQi2WriteResponse(
-        await client.requestUnlocked(
-          CMD.SET_QI2_ENCRYPTED,
-          RESP.SET_QI2_ENCRYPTED,
-          TIMEOUT_MS.QI2_ENCRYPTED_WRITE,
-          encrypted,
-        ),
-      );
+      return client.executeUnlocked(createQi2EncryptedWriteCommand(encrypted));
     };
 
     let writeResp = await sendEncryptedWrite(timestamp, snBytes);
+    const locksInitialTs = getModelCapabilities(modelId).locksInitialHelloTimestamp;
 
-    if (!writeResp.success && modelId !== 10) {
+    if (!writeResp.success && !locksInitialTs) {
       const { frame: refreshFrame, timestamp: refreshTs } = buildHelloFrame();
       if (refreshTs - timestamp >= SESSION_REFRESH_AGE_SECONDS) {
         const refreshPayload = await client.requestRawUnlocked(
@@ -197,12 +185,12 @@ export const encryptedQi2Strategy: Qi2Strategy = {
     }
 
     if (!writeResp.success) {
-      throw new Error(`Encrypted MPP 25W write rejected (status=${writeResp.statusCode})`);
+      throw new Qi2WriteRejectedError("encrypted", writeResp.statusCode);
     }
 
     const poll = await pollQi2Status(client, targetEnabled, options);
     if (!poll.settled || !poll.status) {
-      throw new Error("MPP 25W read-back mismatch after encrypted write");
+      throw new Qi2ReadbackMismatchError("encrypted", poll.attempts);
     }
 
     return {

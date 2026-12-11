@@ -16,6 +16,10 @@ const CRC8_TABLE = (() => {
   return table;
 })();
 
+const HEX_BYTE_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, "0").toUpperCase(),
+);
+
 export function calculateCrc8(bytes: Uint8Array): number {
   let crc = 0;
   for (let i = 0; i < bytes.length; i += 1) {
@@ -25,7 +29,12 @@ export function calculateCrc8(bytes: Uint8Array): number {
 }
 
 export function bytesToHex(bytes: Uint8Array | number[], spaced = false): string {
-  const parts = Array.from(bytes, (b) => b.toString(16).padStart(2, "0").toUpperCase());
+  const len = bytes.length;
+  if (len === 0) return "";
+  const parts = new Array<string>(len);
+  for (let i = 0; i < len; i += 1) {
+    parts[i] = HEX_BYTE_TABLE[bytes[i] & 0xff];
+  }
   return spaced ? parts.join(" ") : parts.join("");
 }
 
@@ -132,5 +141,5 @@ export function extractFrames(
     offset += totalLength;
   }
 
-  return { frames, frameErrors, remaining: buffer.slice(offset) };
+  return { frames, frameErrors, remaining: offset === 0 ? buffer : buffer.slice(offset) };
 }

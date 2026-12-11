@@ -4,6 +4,7 @@ import type {
   CellStatus,
   DisconnectResponse,
   HandshakeResult,
+  HelloResponse,
   HidLogDirection,
   HidLogEntry,
   HidTransport,
@@ -14,8 +15,24 @@ import type {
   Qi2Status,
   TempModelInfo,
 } from "../types/domain.js";
+import type { HidCommand } from "../protocol/commands.js";
 import type { Qi2ExecuteOptions } from "../protocol/qi2Strategies.js";
-import { CMD, CRC_EXEMPT_MODEL_IDS, RESP, TIMEOUT_MS } from "../protocol/constants.js";
+import { CMD, RESP, TIMEOUT_MS } from "../protocol/constants.js";
+import {
+  buildCommandFrame,
+  buildHelloFrame,
+  buildHelloFrameWithTimestamp,
+  bytesToHex,
+  extractFrames,
+} from "../protocol/codec.js";
+import {
+  createBatteryIdCommand,
+  createBatteryInfoCommand,
+  createCellStatusCommand,
+  createDisconnectCommand,
+  createHistoryBatchCommand,
+  createTempModelCommand,
+} from "../protocol/commands.js";
 import {
   decodeBatteryId,
   decodeBatteryInfo,
@@ -27,17 +44,13 @@ import {
   decodeQi2WriteResponse,
   decodeTempModel,
 } from "../protocol/decoders.js";
-import {
-  buildCommandFrame,
-  buildHelloFrame,
-  buildHelloFrameWithTimestamp,
-  bytesToHex,
-  extractFrames,
-} from "../protocol/codec.js";
-import { QI2_STRATEGIES } from "../protocol/qi2Strategies.js";
+import { HidCrcError, HidTimeoutError, SessionDetachedError } from "../protocol/errors.js";
+import { Qi2Service } from "../protocol/qi2/Qi2Service.js";
+import { CommandQueue } from "./CommandQueue.js";
+import { HeartbeatService } from "./HeartbeatService.js";
+import { SessionManager } from "./SessionManager.js";
 
 type TaggedPayload = Uint8Array & { __command?: number; __crcValid?: boolean };
-const OPEN_DEVICE_SESSION_TS = new WeakMap<object, number>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -86,56 +99,99 @@ interface PendingEntry {
 }
 
 export class HidClient {
-  transport: HidTransport;
-  callbacks: HidClientCallbacks;
+  readonly transport: HidTransport;
+  readonly callbacks: HidClientCallbacks;
+  readonly queue: CommandQueue;
+  readonly session: SessionManager;
+  readonly heartbeatService: HeartbeatService;
+  readonly qi2Service: Qi2Service;
+
   onLog: ((entry: HidLogEntry) => void) | null;
   consoleLog: boolean;
   pending: Map<number, PendingEntry>;
   inputBuffer: Uint8Array;
   opened: boolean;
-  faultIgnoreCrc: boolean;
   lastHeartbeatAt: number;
-  sessionVersion: number;
-  commandQueue: Promise<unknown>;
   detachReport: (() => void) | null;
   detachDisconnect: (() => void) | null;
-  qi2Session: Qi2SessionMaterial | null;
-  initialHelloTimestamp: number | null;
   qi2InFlight: boolean;
 
   constructor(transport: HidTransport, callbacks: HidClientCallbacks = {}) {
     this.transport = transport;
     this.callbacks = callbacks;
+    this.queue = new CommandQueue();
+    this.session = new SessionManager();
+    this.heartbeatService = new HeartbeatService();
+    this.qi2Service = new Qi2Service();
     this.onLog = callbacks.onLog || null;
     this.consoleLog = callbacks.consoleLog ?? (typeof window !== "undefined");
     this.pending = new Map();
     this.inputBuffer = new Uint8Array(0);
     this.opened = false;
-    this.faultIgnoreCrc = true;
     this.lastHeartbeatAt = 0;
-    this.sessionVersion = 0;
-    this.commandQueue = Promise.resolve();
     this.detachReport = null;
     this.detachDisconnect = null;
-    this.qi2Session = null;
-    this.initialHelloTimestamp = null;
     this.qi2InFlight = false;
   }
 
-  private getDeviceLatchKey(): object {
-    const raw = (this.transport as unknown as { device?: object })?.device;
-    return raw && typeof raw === "object" ? raw : (this.transport as unknown as object);
+  get sessionVersion(): number {
+    return this.queue.version;
+  }
+
+  get faultIgnoreCrc(): boolean {
+    return this.session.faultIgnoreCrc;
+  }
+
+  set faultIgnoreCrc(ignore: boolean) {
+    this.session.faultIgnoreCrc = ignore;
+  }
+
+  get qi2Session(): Qi2SessionMaterial | null {
+    return this.session.qi2Session;
+  }
+
+  set qi2Session(next: Qi2SessionMaterial | null) {
+    this.session.qi2Session = next;
+  }
+
+  get initialHelloTimestamp(): number | null {
+    return this.session.initialHelloTimestamp;
+  }
+
+  set initialHelloTimestamp(next: number | null) {
+    this.session.initialHelloTimestamp = next;
+  }
+
+  get lastBatteryInfo(): BatteryInfo | null {
+    return this.session.lastBatteryInfo;
+  }
+
+  set lastBatteryInfo(next: BatteryInfo | null) {
+    this.session.lastBatteryInfo = next;
+  }
+
+  getLockedHelloTimestamp(): number | null {
+    return this.session.getLockedHelloTimestamp(this.transport);
+  }
+
+  latchHelloSession(timestamp: number, decoded: Pick<HelloResponse, "snBytes" | "modelId" | "chargeState">): number {
+    return this.session.latchHelloSession(this.transport, timestamp, decoded);
+  }
+
+  recordBatteryInfo(info: BatteryInfo): void {
+    this.session.recordBatteryInfo(info);
   }
 
   setFaultIgnoreCrc(ignore: boolean): void {
-    this.faultIgnoreCrc = ignore;
+    this.session.faultIgnoreCrc = ignore;
   }
 
   detachSessionWithoutClosing(): void {
-    this.sessionVersion += 1;
+    this.session.releaseOwnerOnly(this.transport, this);
+    this.queue.advanceEpoch();
     this.opened = false;
     this.qi2InFlight = false;
-    this.rejectAll(new Error("Session detached"));
+    this.rejectAll(new SessionDetachedError("detached"));
     this.detachReport?.();
     this.detachDisconnect?.();
     this.detachReport = null;
@@ -144,10 +200,12 @@ export class HidClient {
   }
 
   async open(): Promise<void> {
-    this.qi2Session = null;
-    this.initialHelloTimestamp = null;
+    if (this.opened) {
+      this.detachSessionWithoutClosing();
+    }
+    this.session.claimDevice(this.transport, this);
+    this.session.resetForOpen();
     this.qi2InFlight = false;
-    this.faultIgnoreCrc = true;
     this.lastHeartbeatAt = 0;
     await this.transport.open();
     this.opened = true;
@@ -157,15 +215,13 @@ export class HidClient {
   }
 
   async close(): Promise<void> {
-    OPEN_DEVICE_SESSION_TS.delete(this.getDeviceLatchKey());
-    this.sessionVersion += 1;
+    this.session.releaseDeviceLatch(this.transport, this);
+    this.queue.advanceEpoch();
     this.opened = false;
-    this.qi2Session = null;
-    this.initialHelloTimestamp = null;
+    this.session.resetForClose();
     this.qi2InFlight = false;
-    this.faultIgnoreCrc = true;
     this.lastHeartbeatAt = 0;
-    this.rejectAll(new Error("Session closed"));
+    this.rejectAll(new SessionDetachedError("closed"));
     this.detachReport?.();
     this.detachDisconnect?.();
     this.detachReport = null;
@@ -178,18 +234,17 @@ export class HidClient {
     if (!this.opened) return null;
     let ack: DisconnectResponse | null = null;
     try {
-      const payload = await this.request(CMD.DISCONNECT, RESP.DISCONNECT, TIMEOUT_MS.DISCONNECT);
-      ack = decodeDisconnectResponse(payload);
+      ack = await this.execute(createDisconnectCommand());
     } catch {
       ack = null;
+    } finally {
+      await this.close();
     }
-    await this.close();
     return ack;
   }
 
   async handshake(): Promise<HandshakeResult> {
-    const deviceKey = this.getDeviceLatchKey();
-    const lockedTs = this.initialHelloTimestamp ?? OPEN_DEVICE_SESSION_TS.get(deviceKey) ?? null;
+    const lockedTs = this.getLockedHelloTimestamp();
     const built = lockedTs !== null
       ? { frame: buildHelloFrameWithTimestamp(lockedTs), timestamp: lockedTs }
       : buildHelloFrame();
@@ -199,7 +254,7 @@ export class HidClient {
     );
     if (payload.__command === RESP.ECHO) {
       if (payload.__crcValid === false) {
-        throw new Error("CRC-8 mismatch on 0xFE");
+        throw new HidCrcError(RESP.ECHO);
       }
       this.setFaultIgnoreCrc(false);
       this.qi2Session = null;
@@ -215,104 +270,67 @@ export class HidClient {
       };
     }
     const decoded = decodeHelloResponse(payload);
-    const exemptCrc = CRC_EXEMPT_MODEL_IDS.includes(decoded.modelId);
+    const exemptCrc = decoded.modelConfig.capabilities.crcExempt;
     this.setFaultIgnoreCrc(exemptCrc);
     if (!exemptCrc && payload.__crcValid === false) {
       this.qi2Session = null;
       this.initialHelloTimestamp = null;
-      throw new Error("CRC-8 mismatch on 0x10");
+      throw new HidCrcError(RESP.HELLO);
     }
-    if (this.initialHelloTimestamp === null) {
-      this.initialHelloTimestamp = timestamp;
-    }
-    OPEN_DEVICE_SESSION_TS.set(deviceKey, this.initialHelloTimestamp);
-    this.qi2Session = {
-      timestamp: this.initialHelloTimestamp,
-      snBytes: decoded.snBytes,
-      modelId: decoded.modelId,
-      chargeState: decoded.chargeState,
-    };
+    this.latchHelloSession(timestamp, decoded);
     this.lastHeartbeatAt = Date.now();
     return { isEcho: false, timestamp, ...decoded };
   }
 
   async sendHeartbeat(): Promise<void> {
-    if (!this.opened || this.qi2InFlight) return;
-    const version = this.sessionVersion;
-    try {
-      const lockedTs = this.initialHelloTimestamp ?? this.qi2Session?.timestamp ?? null;
-      const frame = lockedTs !== null
-        ? buildHelloFrameWithTimestamp(lockedTs)
-        : buildHelloFrame().frame;
-      const hbPayload = await this.enqueue(async () => {
-        if (!this.opened || this.qi2InFlight) return null;
-        return this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Heartbeat");
-      });
-      if (!hbPayload) return;
-      if (hbPayload.__command === RESP.HELLO && this.qi2Session) {
-        try {
-          const hbDecoded = decodeHelloResponse(hbPayload);
-          this.qi2Session = {
-            ...this.qi2Session,
-            timestamp: this.initialHelloTimestamp ?? this.qi2Session.timestamp,
-            chargeState: hbDecoded.chargeState,
-          };
-        } catch {}
-      }
-      this.lastHeartbeatAt = Date.now();
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      this.emitLog("ERROR", "Heartbeat failed", null, { message: err.message });
-      if (version === this.sessionVersion) {
-        this.callbacks.onHeartbeatLost?.(err);
-        this.handleUnexpectedDisconnect();
-      }
-    }
+    await this.heartbeatService.send({
+      opened: this.opened,
+      qi2InFlight: this.qi2InFlight,
+      sessionVersion: this.sessionVersion,
+      getLockedHelloTimestamp: () => this.getLockedHelloTimestamp(),
+      getSessionTimestamp: () => this.qi2Session?.timestamp ?? null,
+      enqueue: <T>(op: () => Promise<T>) => this.enqueue(op),
+      requestRawUnlocked: (cmd, resp, timeout, frame, label) =>
+        this.requestRawUnlocked(cmd, resp, timeout, frame, label),
+      onHeartbeatHelloDecoded: (chargeState: number) => {
+        this.session.updateHeartbeatChargeState(chargeState);
+      },
+      onHeartbeatSuccess: (timestampMs: number) => {
+        this.lastHeartbeatAt = timestampMs;
+      },
+      onHeartbeatError: (err: Error, scheduledVersion: number) => {
+        this.emitLog("ERROR", "Heartbeat failed", null, { message: err.message });
+        if (scheduledVersion === this.sessionVersion) {
+          this.callbacks.onHeartbeatLost?.(err);
+          this.handleUnexpectedDisconnect();
+        }
+      },
+    });
   }
 
-  async getBatteryInfo(options: HidRequestOptions = {}): Promise<BatteryInfo> {
-    const payload = await this.request(
-      CMD.GET_BATTERY_INFO,
-      RESP.BATTERY_INFO,
-      TIMEOUT_MS.COMMAND,
-      new Uint8Array(0),
-      options,
-    );
-    return decodeBatteryInfo(payload);
-  }
-
-  async getCellStatus(cellCount: number): Promise<CellStatus[]> {
-    if (cellCount <= 0) return [];
-    const payload = await this.request(
-      CMD.GET_CELL_STATUS,
-      RESP.CELL_STATUS,
-      TIMEOUT_MS.COMMAND,
-      new Uint8Array([1, Math.min(255, cellCount)]),
-    );
-    return decodeCellStatus(payload);
-  }
-
-  async getBatteryId(cellIndex: number, options: BatteryIdQueryOptions = {}): Promise<BatteryIdInfo> {
-    const maxRetries = Math.max(1, options.maxRetries ?? 3);
-    const retryDelayMs = Math.max(0, options.retryDelayMs ?? 80);
+  async execute<T>(command: HidCommand<T>, options: HidRequestOptions = {}): Promise<T> {
+    const maxRetries = Math.max(1, command.maxRetries ?? 1);
+    const retryDelayMs = Math.max(0, command.retryDelayMs ?? 0);
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
       if (!this.opened) {
-        throw new Error("Device is not connected");
+        throw new SessionDetachedError("not_connected");
       }
       try {
-        const payload = await this.request(
-          CMD.GET_BATTERY_ID,
-          RESP.BATTERY_ID,
-          TIMEOUT_MS.BATTERY_ID,
-          new Uint8Array([cellIndex & 0xff]),
+        const raw = await this.request(
+          command.cmd,
+          command.expectedResponse,
+          command.timeoutMs,
+          command.payload ?? new Uint8Array(0),
+          options,
         );
-        const decoded = decodeBatteryId(payload);
-        if (decoded.success && decoded.raw) {
+        const decoded = command.decode(raw);
+        const validationError = command.validate?.(decoded) ?? null;
+        if (!validationError) {
           return decoded;
         }
-        lastError = new Error(`Cell #${cellIndex} SN reply invalid (status=${decoded.statusCode})`);
+        lastError = validationError;
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
       }
@@ -321,28 +339,49 @@ export class HidClient {
       }
     }
 
-    throw lastError || new Error(`Failed to read cell #${cellIndex} SN`);
+    throw lastError || new Error(`HID command 0x${command.cmd.toString(16).toUpperCase()} failed`);
+  }
+
+  async executeUnlocked<T>(command: HidCommand<T>, options: HidRequestOptions = {}): Promise<T> {
+    const raw = await this.requestUnlocked(
+      command.cmd,
+      command.expectedResponse,
+      command.timeoutMs,
+      command.payload ?? new Uint8Array(0),
+      options,
+    );
+    const decoded = command.decode(raw);
+    const validationError = command.validate?.(decoded) ?? null;
+    if (validationError) throw validationError;
+    return decoded;
+  }
+
+  async getBatteryInfo(options: HidRequestOptions = {}): Promise<BatteryInfo> {
+    const info = await this.execute(createBatteryInfoCommand(), options);
+    this.recordBatteryInfo(info);
+    return info;
+  }
+
+  async getCellStatus(cellCount: number): Promise<CellStatus[]> {
+    if (cellCount <= 0) return [];
+    const maxCells = this.session.resolveCapabilities().maxCells;
+    return this.execute(createCellStatusCommand(cellCount, Math.max(maxCells, cellCount)));
+  }
+
+  async getBatteryId(cellIndex: number, options: BatteryIdQueryOptions = {}): Promise<BatteryIdInfo> {
+    return this.execute(createBatteryIdCommand(cellIndex, options));
   }
 
   async getTempModel(): Promise<TempModelInfo> {
-    const payload = await this.request(CMD.GET_CELL_TEMP_MODEL, RESP.CELL_TEMP_MODEL, TIMEOUT_MS.COMMAND);
-    return decodeTempModel(payload);
+    return this.execute(createTempModelCommand());
   }
 
   async getHistory(start: number, end: number, historyMinTimestamp = 0): Promise<HistoryEntry[]> {
-    const reqPayload = new Uint8Array([
-      start & 0xff,
-      (start >>> 8) & 0xff,
-      end & 0xff,
-      (end >>> 8) & 0xff,
-    ]);
-    const payload = await this.request(CMD.GET_HISTORY, RESP.HISTORY, TIMEOUT_MS.HISTORY, reqPayload);
-    return decodeHistoryBatch(payload, historyMinTimestamp);
+    return this.execute(createHistoryBatchCommand(start, end, historyMinTimestamp));
   }
 
   async getQi2Status(): Promise<Qi2Status> {
-    const payload = await this.request(CMD.GET_QI2_STATUS, RESP.QI2_STATUS, TIMEOUT_MS.COMMAND);
-    return decodeQi2Status(payload);
+    return this.qi2Service.getStatus(this);
   }
 
   async setQi2(
@@ -350,47 +389,11 @@ export class HidClient {
     protocolChain: Qi2ProtocolId[] = ["encrypted", "legacy"],
     options: Qi2ExecuteOptions = {},
   ): Promise<Qi2SetResult> {
-    if (!protocolChain.length) {
-      throw new Error("MPP 25W toggle is not supported for this model");
-    }
-    this.qi2InFlight = true;
-    return this.enqueue(async () => {
-      const errors: Array<{ protocol: Qi2ProtocolId; message: string }> = [];
-      for (let i = 0; i < protocolChain.length; i += 1) {
-        const strategyId = protocolChain[i];
-        const strategy = QI2_STRATEGIES[strategyId];
-        if (!strategy) continue;
-        try {
-          const result = await strategy.execute(this, targetEnabled, options);
-          return {
-            ...result,
-            usedFallback: i > 0,
-            errors,
-          };
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          errors.push({ protocol: strategyId, message });
-          this.emitLog("WARN", `MPP 25W ${strategyId} strategy failed`, null, { message });
-          if (!this.opened) break;
-        }
-      }
-      const summary = errors.map((e) => `${e.protocol}: ${e.message}`).join(" | ");
-      throw new Error(summary || "All MPP 25W protocols failed");
-    }).finally(() => {
-      this.qi2InFlight = false;
-    });
+    return this.qi2Service.setEnabled(this, targetEnabled, protocolChain, options);
   }
 
   enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const version = this.sessionVersion;
-    const next = this.commandQueue.then(() => {
-      if (!this.opened || version !== this.sessionVersion) {
-        throw new Error("Device is not connected");
-      }
-      return operation();
-    });
-    this.commandQueue = next.catch(() => undefined);
-    return next;
+    return this.queue.enqueue(operation, () => this.opened);
   }
 
   request(
@@ -422,18 +425,30 @@ export class HidClient {
     label?: string,
     options: HidRequestOptions = {},
   ): Promise<TaggedPayload> {
-    if (!this.opened) throw new Error("Device is not connected");
+    if (!this.opened) throw new SessionDetachedError("not_connected");
     const expectedList = Array.isArray(expectedResp) ? expectedResp : [expectedResp];
     const silent = Boolean(options.silent);
 
+    for (const key of expectedList) {
+      const prior = this.pending.get(key);
+      if (prior) {
+        clearTimeout(prior.timer);
+        for (const priorKey of prior.expectedList) this.pending.delete(priorKey);
+        prior.reject(new SessionDetachedError("superseded"));
+      }
+    }
+
+    let currentEntry!: PendingEntry;
     const responsePromise = new Promise<TaggedPayload>((resolve, reject) => {
       const timer = setTimeout(() => {
-        for (const key of expectedList) this.pending.delete(key);
-        reject(new Error(`HID command 0x${command.toString(16).toUpperCase()} timed out after ${timeoutMs}ms`));
+        for (const key of expectedList) {
+          if (this.pending.get(key) === currentEntry) this.pending.delete(key);
+        }
+        reject(new HidTimeoutError(command, timeoutMs));
       }, timeoutMs);
 
-      const entry: PendingEntry = { expectedList, resolve, reject, timer, silent };
-      for (const key of expectedList) this.pending.set(key, entry);
+      currentEntry = { expectedList, resolve, reject, timer, silent };
+      for (const key of expectedList) this.pending.set(key, currentEntry);
     });
     void responsePromise.catch(() => undefined);
 
@@ -447,11 +462,12 @@ export class HidClient {
     try {
       await this.transport.send(frame);
     } catch (error) {
-      const entry = this.pending.get(expectedList[0]);
-      if (entry) {
-        clearTimeout(entry.timer);
-        for (const key of entry.expectedList) this.pending.delete(key);
-        entry.reject(error instanceof Error ? error : new Error(String(error)));
+      if (this.pending.get(expectedList[0]) === currentEntry) {
+        clearTimeout(currentEntry.timer);
+        for (const key of currentEntry.expectedList) {
+          if (this.pending.get(key) === currentEntry) this.pending.delete(key);
+        }
+        currentEntry.reject(error instanceof Error ? error : new Error(String(error)));
       }
       throw error;
     }
@@ -459,14 +475,23 @@ export class HidClient {
   }
 
   handleInputReport(chunk: Uint8Array): void {
-    if (!this.opened) return;
-    const merged = new Uint8Array(this.inputBuffer.length + chunk.length);
-    merged.set(this.inputBuffer);
-    merged.set(chunk, this.inputBuffer.length);
+    if (!this.opened || chunk.length === 0) return;
+    let merged: Uint8Array;
+    if (this.inputBuffer.length === 0) {
+      merged = chunk;
+    } else {
+      merged = new Uint8Array(this.inputBuffer.length + chunk.length);
+      merged.set(this.inputBuffer);
+      merged.set(chunk, this.inputBuffer.length);
+    }
     const { frames, frameErrors, remaining } = extractFrames(merged, {
       ignoreCrc: this.faultIgnoreCrc,
     });
-    this.inputBuffer = remaining.length > 1024 ? new Uint8Array(0) : remaining;
+    if (remaining.length === 0 || remaining.length > 1024) {
+      this.inputBuffer = new Uint8Array(0);
+    } else {
+      this.inputBuffer = remaining === chunk ? remaining.slice() : remaining;
+    }
 
     for (const err of frameErrors) {
       this.emitLog("WARN", `Frame discarded (${err.errorCode})`, err.rawFrame, {
@@ -496,7 +521,7 @@ export class HidClient {
       for (const key of waiter.expectedList) this.pending.delete(key);
 
       if (!frame.crcValid && !this.faultIgnoreCrc) {
-        waiter.reject(new Error(`CRC-8 mismatch on 0x${frame.command.toString(16).toUpperCase()}`));
+        waiter.reject(new HidCrcError(frame.command));
       } else {
         const result = frame.payload as TaggedPayload;
         result.__command = frame.command;
@@ -507,20 +532,18 @@ export class HidClient {
   }
 
   handleUnexpectedDisconnect(): void {
-    OPEN_DEVICE_SESSION_TS.delete(this.getDeviceLatchKey());
+    this.session.releaseDeviceLatch(this.transport, this);
     if (!this.opened) return;
     this.opened = false;
-    this.qi2Session = null;
-    this.initialHelloTimestamp = null;
+    this.session.resetForClose();
     this.qi2InFlight = false;
-    this.faultIgnoreCrc = true;
-    this.sessionVersion += 1;
-    this.rejectAll(new Error("Device disconnected"));
+    this.queue.advanceEpoch();
+    this.rejectAll(new SessionDetachedError("disconnected"));
     this.callbacks.onDisconnect?.();
   }
 
   rejectAll(error: Error): void {
-    const visited = new Set();
+    const visited = new Set<PendingEntry>();
     for (const entry of this.pending.values()) {
       if (visited.has(entry)) continue;
       visited.add(entry);

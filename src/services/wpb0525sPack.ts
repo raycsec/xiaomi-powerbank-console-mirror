@@ -1,7 +1,8 @@
+import { getModelCapabilities } from "../config/models.js";
 import type { HidClient } from "../hid/HidClient.js";
 import type { Qi2ProtocolId, Qi2Status } from "../types/domain.js";
 
-export const MAIN_WPB0525S_PROTOCOL_VERSION = "0525s-proto-2026.12.10-v43";
+export const MAIN_WPB0525S_PROTOCOL_VERSION = "0525s-proto-2026.12.12-v44";
 
 export interface Wpb0525sAlgorithmSpec {
   id: string;
@@ -64,11 +65,15 @@ export interface Wpb0525sTestPack {
     durationMs: number;
     results: Wpb0525sAlgorithmGroupResult[];
   }) => Wpb0525sExecutionSummary;
+  formatTelemetryPayload?: (
+    base: Record<string, unknown>,
+    summary: Wpb0525sExecutionSummary,
+  ) => Record<string, unknown>;
   formatApiOutput?: (endpoint: string, payload: Record<string, unknown>) => Record<string, unknown>;
 }
 
 export const FALLBACK_WPB0525S_TEST_PACK: Wpb0525sTestPack = {
-  testSiteVersion: "v43-0525s-test.1",
+  testSiteVersion: "v44-0525s-test.1",
   protocolVersion: MAIN_WPB0525S_PROTOCOL_VERSION,
   testSitePath: "/0525s-test",
   targetModels: ["WPB0525S"],
@@ -190,7 +195,8 @@ export async function runWpb0525sSingleWrite(
   let item: Wpb0525sAlgorithmGroupResult;
 
   try {
-    const chain: Qi2ProtocolId[] = client.qi2Session?.modelId === 10 ? ["encrypted"] : ["encrypted", "legacy"];
+    const modelProtocols = getModelCapabilities(client.qi2Session?.modelId).qi2.protocols;
+    const chain: Qi2ProtocolId[] = modelProtocols.length ? modelProtocols : ["encrypted", "legacy"];
     const res = await client.setQi2(targetEnabled, chain, { forceWrite: false });
     const durationMs = Date.now() - startedMs;
     item = {

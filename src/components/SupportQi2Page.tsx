@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getQi2ModelGroups } from "../config/models.js";
 import { useI18n } from "../context/I18nContext.js";
 import { HidClient } from "../hid/HidClient.js";
+import { LogRingBuffer } from "../hid/LogRingBuffer.js";
 import { WebHidTransport } from "../hid/WebHidTransport.js";
 import { TIMEOUT_MS } from "../protocol/constants.js";
 import {
@@ -20,9 +21,12 @@ import {
   isFirstTimeWpb0525sDevice,
   markDeviceQi2EverEnabled,
 } from "../protocol/qi2Readiness.js";
+import PageHeaderCard from "./PageHeaderCard.js";
+import ProtocolLogList from "./ProtocolLogList.js";
 import Wpb0525sReadinessCard, { Wpb0525sGuideButton } from "./Wpb0525sReadinessCard.js";
 
 const AUTO_REFRESH_INTERVAL_MS = 3000;
+const MAX_LOG_ENTRIES = 300;
 
 export function buildDualPollProtocols(hello: HandshakeResult): Qi2ProtocolId[] {
   if (hello.isEcho) return ["legacy"];
@@ -34,7 +38,7 @@ export default function SupportQi2Page() {
   const { lang, t } = useI18n();
   const groups = getQi2ModelGroups();
   const [trialLog, setTrialLog] = useState<HidLogEntry[]>([]);
-  const [currentState, setCurrentState] = useState<{ tone: string; text: string }>({ tone: "gray", text: "待测试" });
+  const [currentState, setCurrentState] = useState<{ tone: string; key: string }>({ tone: "gray", key: "trial_state_idle" });
   const [busy, setBusy] = useState(false);
   const [noChargeMode, setNoChargeModeState] = useState(true);
   const [hello, setHello] = useState<HandshakeResult | null>(null);
@@ -44,6 +48,7 @@ export default function SupportQi2Page() {
   const [trialError, setTrialError] = useState("");
   const [guideExpanded, setGuideExpanded] = useState(false);
 
+  const mountedRef = useRef(true);
   const logBoxRef = useRef<HTMLDivElement | null>(null);
   const clientRef = useRef<HidClient | null>(null);
   const helloRef = useRef<HandshakeResult | null>(null);
@@ -51,16 +56,24 @@ export default function SupportQi2Page() {
   const noChargeModeRef = useRef(true);
   const busyRef = useRef(false);
   const pollingRef = useRef(false);
+  const pollSeqRef = useRef(0);
   const readinessTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const bgPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const bgHeartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const logsRef = useRef<HidLogEntry[]>([]);
+  const logRingRef = useRef<LogRingBuffer>(new LogRingBuffer(MAX_LOG_ENTRIES));
+  const logFlushScheduledRef = useRef(false);
   const recoveryTriedRef = useRef(false);
 
   const appendLog = useCallback((entry: HidLogEntry) => {
-    const next = [...logsRef.current.slice(-299), entry];
-    logsRef.current = next;
-    setTrialLog(next);
+    logRingRef.current.push(entry);
+    if (logFlushScheduledRef.current) return;
+    logFlushScheduledRef.current = true;
+    queueMicrotask(() => {
+      logFlushScheduledRef.current = false;
+      if (mountedRef.current) {
+        setTrialLog(logRingRef.current.toArray());
+      }
+    });
   }, []);
 
   const stopReadinessTimer = useCallback(() => {
@@ -80,22 +93,28 @@ export default function SupportQi2Page() {
       clearInterval(bgHeartbeatTimerRef.current);
       bgHeartbeatTimerRef.current = null;
     }
+    pollSeqRef.current += 1;
+    pollingRef.current = false;
   }, [stopReadinessTimer]);
 
   const pollLiveBatteryOnce = useCallback((client: HidClient, silent = false) => {
     if (!client?.opened || busyRef.current || pollingRef.current || client.qi2InFlight) return;
+    pollSeqRef.current += 1;
+    const seq = pollSeqRef.current;
     pollingRef.current = true;
     void client
       .getBatteryInfo({ silent })
       .then((batt) => {
-        if (client.opened && !busyRef.current) {
+        if (client.opened && !busyRef.current && pollSeqRef.current === seq) {
           batteryRef.current = batt;
           setBattery(batt);
         }
       })
       .catch(() => {})
       .finally(() => {
-        pollingRef.current = false;
+        if (pollSeqRef.current === seq) {
+          pollingRef.current = false;
+        }
       });
   }, []);
 
@@ -108,7 +127,7 @@ export default function SupportQi2Page() {
       pollLiveBatteryOnce(client, false);
     }, AUTO_REFRESH_INTERVAL_MS);
     bgHeartbeatTimerRef.current = setInterval(() => {
-      if (!busyRef.current && client.opened) {
+      if (!busyRef.current && client.opened && !client.qi2InFlight) {
         void client.sendHeartbeat();
       }
     }, TIMEOUT_MS.HEARTBEAT_INTERVAL);
@@ -121,7 +140,9 @@ export default function SupportQi2Page() {
     helloRef.current = null;
     batteryRef.current = null;
     noChargeModeRef.current = true;
-    setNoChargeModeState(true);
+    if (mountedRef.current) {
+      setNoChargeModeState(true);
+    }
     if (client) {
       if (closePhysical) {
         await client.close().catch(() => {});
@@ -165,10 +186,12 @@ export default function SupportQi2Page() {
         helloRef.current = null;
         batteryRef.current = null;
         noChargeModeRef.current = true;
-        setNoChargeModeState(true);
-        setHello(null);
-        setBattery(null);
-        setQi2Status(null);
+        if (mountedRef.current) {
+          setNoChargeModeState(true);
+          setHello(null);
+          setBattery(null);
+          setQi2Status(null);
+        }
       },
     });
     await client.open();
@@ -247,7 +270,13 @@ export default function SupportQi2Page() {
     return () => stopReadinessTimer();
   }, [busy, guideExpanded, noChargeMode, pollLiveBatteryOnce, show0525sFirstTimeCard, stopReadinessTimer]);
 
-  useEffect(() => () => { void teardownClient(false); }, [teardownClient]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void teardownClient(false);
+    };
+  }, [teardownClient]);
 
   const runTrial = async (targetEnabled: boolean) => {
     if (busyRef.current) return;
@@ -255,18 +284,18 @@ export default function SupportQi2Page() {
     stopBackgroundComm();
     setBusy(true);
     setTrialError("");
-    setCurrentState({ tone: "blue", text: targetEnabled ? "开启中…" : "关闭中…" });
+    setCurrentState({ tone: "blue", key: targetEnabled ? "trial_state_enabling" : "trial_state_disabling" });
 
     try {
       let client = clientRef.current;
       let helloInfo = helloRef.current;
 
       if (!client?.opened || !helloInfo) {
-        logsRef.current = [];
+        logRingRef.current.clear();
         setTrialLog([]);
         const transport = await WebHidTransport.request();
         if (!transport) {
-          setCurrentState({ tone: "gray", text: "已取消" });
+          setCurrentState({ tone: "gray", key: "trial_state_cancelled" });
           return;
         }
         const session = await attachDeviceSession(transport);
@@ -276,6 +305,10 @@ export default function SupportQi2Page() {
 
       const protocols = buildDualPollProtocols(helloInfo);
       const res = await client.setQi2(targetEnabled, protocols);
+      if (client.lastBatteryInfo) {
+        batteryRef.current = client.lastBatteryInfo;
+        setBattery(client.lastBatteryInfo);
+      }
       const isEnabledNow = res.status?.enabled ?? targetEnabled;
       setQi2Status(res.status);
       if (isEnabledNow) {
@@ -284,16 +317,22 @@ export default function SupportQi2Page() {
       }
       setCurrentState({
         tone: "green",
-        text: isEnabledNow ? "已开启" : "已关闭",
+        key: isEnabledNow ? "trial_state_on" : "trial_state_off",
       });
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
       appendLog({ at: new Date().toISOString(), direction: "ERROR", label: rawMessage, hex: "" });
-      const latestBatt = batteryRef.current;
+      const activeClient = clientRef.current;
+      if (activeClient?.lastBatteryInfo) {
+        batteryRef.current = activeClient.lastBatteryInfo;
+        setBattery(activeClient.lastBatteryInfo);
+      }
+      const latestBatt = activeClient?.lastBatteryInfo ?? batteryRef.current;
       const latestHello = helloRef.current;
       setTrialError(
         classifyQi2ToggleError({
           rawMessage,
+          error: err,
           targetEnabled,
           modelId: latestHello?.modelId,
           noChargeMode: noChargeModeRef.current,
@@ -301,7 +340,7 @@ export default function SupportQi2Page() {
           batteryCurrent: latestBatt?.current,
         }),
       );
-      setCurrentState({ tone: "red", text: "失败" });
+      setCurrentState({ tone: "red", key: "trial_state_failed" });
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -329,17 +368,14 @@ export default function SupportQi2Page() {
   }, [liveChargeState, noChargeMode, readiness.wirelessAwakeReady]);
 
   return (
-    <div style={{ maxWidth: 800, margin: "0 auto" }}>
-      <div className="card">
-        <h1 className="card-title-xl">{t("support_qi2_title")}</h1>
-        <p className="card-subtitle">{t("support_qi2_subtitle")}</p>
-      </div>
+    <div>
+      <PageHeaderCard title={t("support_qi2_title")} subtitle={t("support_qi2_subtitle")} />
 
       <div style={{ fontSize: 14, fontWeight: 700, margin: "16px 4px 10px" }}>{t("support_qi2_group_supported")}</div>
       {groups.supported.map((m: PowerBankModelConfig, idx: number) => (
         <div key={m.model} className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 22px", marginTop: idx ? 10 : 0 }}>
           <div style={{ fontSize: 15, fontWeight: 700 }}>{idx + 1}. {lang === "en" ? m.nameEn : m.name}</div>
-          <span className="pill pill--blue">{m.model}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span className="pill pill--gray mono">{m.connection}</span><span className="pill pill--blue mono">{m.model}</span></div>
         </div>
       ))}
 
@@ -347,7 +383,7 @@ export default function SupportQi2Page() {
       {groups.experimental.map((m: PowerBankModelConfig, idx: number) => (
         <div key={m.model} className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 22px", marginTop: idx ? 10 : 0 }}>
           <div style={{ fontSize: 15, fontWeight: 700 }}>{idx + 1}. {lang === "en" ? m.nameEn : m.name}</div>
-          <span className="pill pill--amber">{m.model} · {t("models_qi2_experimental")}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span className="pill pill--gray mono">{m.connection}</span><span className="pill pill--amber">{m.model} · {t("models_qi2_experimental")}</span></div>
         </div>
       ))}
 
@@ -387,7 +423,7 @@ export default function SupportQi2Page() {
               type="button"
               className="ui-btn ui-btn--neutral ui-btn--sm"
               onClick={() => {
-                logsRef.current = [];
+                logRingRef.current.clear();
                 setTrialLog([]);
               }}
             >
@@ -410,7 +446,7 @@ export default function SupportQi2Page() {
           <button type="button" className="ui-btn ui-btn--neutral" disabled={busy} onClick={() => { void runTrial(false); }}>
             {t("support_qi2_trial_off")}
           </button>
-          <span className={`pill pill--${currentState.tone}`}>当前状态：{currentState.text}</span>
+          <span className={`pill pill--${currentState.tone}`}>{t("trial_state_label", { state: t(currentState.key) })}</span>
         </div>
 
         {trialError && (
@@ -425,21 +461,7 @@ export default function SupportQi2Page() {
           </div>
         )}
 
-        <div ref={logBoxRef} className="proto-log-box">
-          {trialLog.length ? (
-            trialLog.map((l: HidLogEntry, idx: number) => (
-              <div key={idx} className="proto-log-row">
-                <span className={`proto-dir ${l.direction === "TX" ? "proto-dir--tx" : l.direction === "RX" ? "proto-dir--rx" : l.direction === "INFO" ? "proto-dir--info" : "proto-dir--err"}`}>
-                  {l.direction}
-                </span>
-                <span className="proto-label">{l.label}</span>
-                <span className="proto-hex mono">{l.hex}</span>
-              </div>
-            ))
-          ) : (
-            <div className="card-subtitle">{t("protocol_empty")}</div>
-          )}
-        </div>
+        <ProtocolLogList boxRef={logBoxRef} logs={trialLog} emptyText={t("protocol_empty")} />
       </div>
     </div>
   );

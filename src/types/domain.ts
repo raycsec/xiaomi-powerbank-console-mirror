@@ -3,6 +3,9 @@ import type { ParsedBatteryId } from "../protocol/cellIdentity.js";
 export type Qi2Mode = "enabled" | "experimental" | "unsupported_firmware" | "pending" | "none";
 export type Qi2ProtocolId = "encrypted" | "legacy";
 export type Qi2ResolvedProtocol = "encrypted" | "legacy";
+export type DeviceConnectionStatus = "idle" | "connecting" | "connected" | "error";
+export type HidLogDirection = "TX" | "RX" | "INFO" | "WARN" | "ERROR";
+export type LogFilterLevel = "ALL" | "TX" | "RX" | "INFO" | "ERROR";
 
 export interface Qi2SessionMaterial {
   timestamp: number;
@@ -19,6 +22,12 @@ export interface ModelCapabilities {
   };
   supportsTempModelQuery: boolean;
   historyMinTimestamp: number;
+  crcExempt: boolean;
+  locksInitialHelloTimestamp: boolean;
+  requiresFirstTimeWirelessWake: boolean;
+  supportsHistory: boolean;
+  maxCells: number;
+  supportedCommands: readonly number[];
 }
 
 export interface ModelDisplayConfig {
@@ -167,8 +176,6 @@ export interface Qi2SetResult extends Qi2StrategyResult {
   errors: Qi2StrategyError[];
 }
 
-export type HidLogDirection = "TX" | "RX" | "INFO" | "WARN" | "ERROR";
-
 export interface HidLogEntry {
   at: string;
   direction: HidLogDirection;
@@ -196,6 +203,17 @@ export interface HidTransport {
 export interface SessionAlert {
   titleKey: string;
   bodyKey: string;
+}
+
+export interface Qi2Stats {
+  ok: boolean;
+  model: string;
+  total: number;
+  success: number;
+  failure?: number;
+  errors?: number;
+  successRate: number;
+  errorRate: number;
 }
 
 export type LocaleCode = "zh-CN" | "zh-rCN" | "en";

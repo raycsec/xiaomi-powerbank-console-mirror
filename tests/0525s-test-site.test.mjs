@@ -47,7 +47,7 @@ function createMockR2(files) {
 
 const SAMPLE_BUILT_HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8" /><title>小米移动电源详情</title><link rel="stylesheet" crossorigin href="/eco--usb-device-web/static/assets/index-abc123.css"><script defer src="/0525s-test-pack.js" data-wpb0525s-pack="1"></script><script type="module" crossorigin src="/eco--usb-device-web/static/assets/index-abc123.js"></script></head><body><div id="root"></div></body></html>`;
 
-test("Slimmed 0525s-test-pack.js aligns with v43 main protocol version without internal timestamp jargon", () => {
+test("Slimmed 0525s-test-pack.js aligns with v44 main protocol version without internal timestamp jargon", () => {
   const pack = loadPackInSandbox();
   assert.ok(pack);
   assert.equal(pack.protocolVersion, WORKER_MAIN_0525S_PROTOCOL_VERSION);

@@ -1,14 +1,32 @@
-let timerId: ReturnType<typeof setInterval> | null = null;
+let heartbeatTimerId: ReturnType<typeof setInterval> | null = null;
+let pollTimerId: ReturnType<typeof setInterval> | null = null;
 
-self.onmessage = (event: MessageEvent<{ type?: string; interval?: number }>) => {
-  const { type, interval } = event.data || {};
+function clearTimers(): void {
+  if (heartbeatTimerId) {
+    clearInterval(heartbeatTimerId);
+    heartbeatTimerId = null;
+  }
+  if (pollTimerId) {
+    clearInterval(pollTimerId);
+    pollTimerId = null;
+  }
+}
+
+self.onmessage = (
+  event: MessageEvent<{ type?: string; interval?: number; pollInterval?: number }>,
+) => {
+  const { type, interval, pollInterval } = event.data || {};
   if (type === "start") {
-    if (timerId) clearInterval(timerId);
-    timerId = setInterval(() => {
+    clearTimers();
+    heartbeatTimerId = setInterval(() => {
       self.postMessage({ type: "tick", timestamp: Date.now() });
     }, interval || 15000);
-  } else if (type === "stop" && timerId) {
-    clearInterval(timerId);
-    timerId = null;
+    if (typeof pollInterval === "number" && pollInterval > 0) {
+      pollTimerId = setInterval(() => {
+        self.postMessage({ type: "poll", timestamp: Date.now() });
+      }, pollInterval);
+    }
+  } else if (type === "stop") {
+    clearTimers();
   }
 };

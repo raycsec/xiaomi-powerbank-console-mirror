@@ -1,4 +1,6 @@
+import { getModelCapabilities } from "../config/models.js";
 import { WIRELESS_WAKE_MIN_CURRENT_MA } from "./constants.js";
+import { Qi2ProtocolError, Qi2WriteRejectedError } from "./errors.js";
 
 const ACTIVATED_STORAGE_KEY = "pb_qi2_activated_v1";
 
@@ -83,8 +85,21 @@ export function evaluateWpb0525sReadiness(input: Wpb0525sReadinessInput): Wpb052
   };
 }
 
+function hasWriteRejectedStatusOne(error: unknown, rawMessage: string): boolean {
+  if (error instanceof Qi2WriteRejectedError) {
+    return error.statusCode === 1;
+  }
+  if (error instanceof Qi2ProtocolError) {
+    if (error.causes.some((cause) => cause instanceof Qi2WriteRejectedError && cause.statusCode === 1)) {
+      return true;
+    }
+  }
+  return /status=1\b/i.test(rawMessage);
+}
+
 export function classifyQi2ToggleError(params: {
   rawMessage: string;
+  error?: unknown;
   targetEnabled: boolean;
   modelId: number | null | undefined;
   noChargeMode?: boolean;
@@ -95,11 +110,12 @@ export function classifyQi2ToggleError(params: {
     return "qi2_err_usb_power_active";
   }
   const absCurrent = params.batteryCurrent != null ? Math.abs(params.batteryCurrent) : 0;
+  const requiresWirelessWake = getModelCapabilities(params.modelId).requiresFirstTimeWirelessWake;
   if (
     params.targetEnabled &&
-    params.modelId === 10 &&
+    requiresWirelessWake &&
     absCurrent < WIRELESS_WAKE_MIN_CURRENT_MA &&
-    /status=1\b/i.test(params.rawMessage)
+    hasWriteRejectedStatusOne(params.error, params.rawMessage)
   ) {
     return "qi2_err_0525s_wireless_asleep";
   }
