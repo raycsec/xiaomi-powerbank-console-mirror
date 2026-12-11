@@ -99,6 +99,8 @@ export class HidClient {
   detachReport: (() => void) | null;
   detachDisconnect: (() => void) | null;
   qi2Session: Qi2SessionMaterial | null;
+  initialHelloTimestamp: number | null;
+  qi2InFlight: boolean;
 
   constructor(transport: HidTransport, callbacks: HidClientCallbacks = {}) {
     this.transport = transport;
@@ -115,6 +117,8 @@ export class HidClient {
     this.detachReport = null;
     this.detachDisconnect = null;
     this.qi2Session = null;
+    this.initialHelloTimestamp = null;
+    this.qi2InFlight = false;
   }
 
   setFaultIgnoreCrc(ignore: boolean): void {
@@ -123,6 +127,8 @@ export class HidClient {
 
   async open(): Promise<void> {
     this.qi2Session = null;
+    this.initialHelloTimestamp = null;
+    this.qi2InFlight = false;
     this.faultIgnoreCrc = true;
     this.lastHeartbeatAt = 0;
     await this.transport.open();
@@ -136,6 +142,8 @@ export class HidClient {
     this.sessionVersion += 1;
     this.opened = false;
     this.qi2Session = null;
+    this.initialHelloTimestamp = null;
+    this.qi2InFlight = false;
     this.faultIgnoreCrc = true;
     this.lastHeartbeatAt = 0;
     this.rejectAll(new Error("Session closed"));
@@ -161,7 +169,11 @@ export class HidClient {
   }
 
   async handshake(): Promise<HandshakeResult> {
-    const { frame, timestamp } = buildHelloFrame();
+    const lockedTs = this.initialHelloTimestamp;
+    const built = lockedTs !== null
+      ? { frame: buildHelloFrameWithTimestamp(lockedTs), timestamp: lockedTs }
+      : buildHelloFrame();
+    const { frame, timestamp } = built;
     const payload = await this.enqueue(() =>
       this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Hello"),
     );
@@ -187,10 +199,14 @@ export class HidClient {
     this.setFaultIgnoreCrc(exemptCrc);
     if (!exemptCrc && payload.__crcValid === false) {
       this.qi2Session = null;
+      this.initialHelloTimestamp = null;
       throw new Error("CRC-8 mismatch on 0x10");
     }
+    if (this.initialHelloTimestamp === null) {
+      this.initialHelloTimestamp = timestamp;
+    }
     this.qi2Session = {
-      timestamp,
+      timestamp: this.initialHelloTimestamp,
       snBytes: decoded.snBytes,
       modelId: decoded.modelId,
       chargeState: decoded.chargeState,
@@ -200,15 +216,28 @@ export class HidClient {
   }
 
   async sendHeartbeat(): Promise<void> {
-    if (!this.opened) return;
+    if (!this.opened || this.qi2InFlight) return;
     const version = this.sessionVersion;
     try {
-      const frame = this.qi2Session
-        ? buildHelloFrameWithTimestamp(this.qi2Session.timestamp)
+      const lockedTs = this.initialHelloTimestamp ?? this.qi2Session?.timestamp ?? null;
+      const frame = lockedTs !== null
+        ? buildHelloFrameWithTimestamp(lockedTs)
         : buildHelloFrame().frame;
-      await this.enqueue(() =>
-        this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Heartbeat"),
-      );
+      const hbPayload = await this.enqueue(async () => {
+        if (!this.opened || this.qi2InFlight) return null;
+        return this.requestRawUnlocked(CMD.HELLO, [RESP.HELLO, RESP.ECHO], TIMEOUT_MS.HELLO, frame, "Heartbeat");
+      });
+      if (!hbPayload) return;
+      if (hbPayload.__command === RESP.HELLO && this.qi2Session) {
+        try {
+          const hbDecoded = decodeHelloResponse(hbPayload);
+          this.qi2Session = {
+            ...this.qi2Session,
+            timestamp: this.initialHelloTimestamp ?? this.qi2Session.timestamp,
+            chargeState: hbDecoded.chargeState,
+          };
+        } catch {}
+      }
       this.lastHeartbeatAt = Date.now();
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
@@ -303,6 +332,7 @@ export class HidClient {
     if (!protocolChain.length) {
       throw new Error("Qi2.2 toggle is not supported for this model");
     }
+    this.qi2InFlight = true;
     return this.enqueue(async () => {
       const errors: Array<{ protocol: Qi2ProtocolId; message: string }> = [];
       for (let i = 0; i < protocolChain.length; i += 1) {
@@ -325,6 +355,8 @@ export class HidClient {
       }
       const summary = errors.map((e) => `${e.protocol}: ${e.message}`).join(" | ");
       throw new Error(summary || "All Qi2.2 protocols failed");
+    }).finally(() => {
+      this.qi2InFlight = false;
     });
   }
 
@@ -457,6 +489,8 @@ export class HidClient {
     if (!this.opened) return;
     this.opened = false;
     this.qi2Session = null;
+    this.initialHelloTimestamp = null;
+    this.qi2InFlight = false;
     this.faultIgnoreCrc = true;
     this.sessionVersion += 1;
     this.rejectAll(new Error("Device disconnected"));

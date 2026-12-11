@@ -165,18 +165,25 @@ export function usePowerBank() {
   }, []);
 
   const refreshLive = useCallback(async (client: HidClient, helloInfo: HandshakeResult | null, manual = false) => {
-    if (!client?.opened || refreshingRef.current || qi2BusyRef.current) return;
+    if (!client?.opened || refreshingRef.current || qi2BusyRef.current || client.qi2InFlight) return;
     refreshingRef.current = true;
     try {
       const batt = await client.getBatteryInfo();
+      if (!client.opened || qi2BusyRef.current || client.qi2InFlight) return;
       setBattery(batt);
-      const cellList = batt.cellCount > 0 ? await client.getCellStatus(batt.cellCount) : [];
-      setCells(applyCellSensorMask(cellList, helloInfo));
-      if (manual && helloInfo?.modelConfig?.capabilities?.qi2?.mode !== "none") {
+      if (batt.cellCount > 0) {
+        const cellList = await client.getCellStatus(batt.cellCount);
+        if (!client.opened || qi2BusyRef.current || client.qi2InFlight) return;
+        setCells(applyCellSensorMask(cellList, helloInfo));
+      } else {
+        setCells([]);
+      }
+      if (manual && helloInfo?.modelConfig?.capabilities?.qi2?.mode !== "none" && !qi2BusyRef.current && !client.qi2InFlight) {
         try {
           updateQi2Status(await client.getQi2Status(), helloInfo?.serialNumber);
         } catch {}
       }
+      if (!client.opened || qi2BusyRef.current || client.qi2InFlight) return;
       await fetchHistoryIfNeeded(client, batt, helloInfo, false);
     } catch {
     } finally {
@@ -356,7 +363,7 @@ export function usePowerBank() {
     const qi2Cfg = hello?.modelConfig?.capabilities?.qi2;
     if (!client || !qi2Cfg?.protocols?.length || qi2BusyRef.current) return;
     qi2BusyRef.current = true;
-    stopReadinessPoll();
+    stopBackgroundTasks();
     setQi2Busy(true);
     setQi2Stage("handshake");
     setQi2Error("");
@@ -383,8 +390,11 @@ export function usePowerBank() {
       qi2BusyRef.current = false;
       setQi2Stage("");
       setQi2Busy(false);
+      if (!noChargeModeRef.current && client.opened) {
+        startBackgroundTasks(client, helloRef.current);
+      }
     }
-  }, [hello, stopReadinessPoll, updateQi2Status]);
+  }, [hello, startBackgroundTasks, stopBackgroundTasks, updateQi2Status]);
 
   useEffect(() => {
     if (!qi2Error) return;

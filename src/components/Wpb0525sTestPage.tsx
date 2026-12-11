@@ -194,7 +194,7 @@ export default function Wpb0525sTestPage() {
               <span className="kv-label">USB 通讯态</span>
               <span className="kv-value">
                 <span className={`pill ${liveChgState === 0 ? "pill--green" : "pill--amber"}`}>
-                  {liveChgState === 0 ? "暂停充电通讯态" : "检测到充放电，建议换用 USB-A 转 USB-C 线"}
+                  {liveChgState === 0 ? "暂停充电" : liveChgState === 1 ? "正在充电 · 建议换用 USB-A 转 USB-C 线" : liveChgState === 2 ? "正在放电 · 建议换用 USB-A 转 USB-C 线" : "边充边放 · 建议换用 USB-A 转 USB-C 线"}
                 </span>
               </span>
             </div>

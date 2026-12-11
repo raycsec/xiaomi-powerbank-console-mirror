@@ -3,18 +3,18 @@ import { WIRELESS_WAKE_MIN_CURRENT_MA } from "./constants.js";
 const ACTIVATED_STORAGE_KEY = "pb_qi2_activated_v1";
 
 export interface Wpb0525sReadinessInput {
-  noChargeMode: boolean;
+  noChargeMode?: boolean;
   chargeState: number;
   batteryCurrent: number | null | undefined;
 }
 
 export interface Wpb0525sReadinessState {
-  pauseModeReady: boolean;
+  chargeState: number;
   usbIdleReady: boolean;
   wirelessAwakeReady: boolean;
   absCurrentMa: number;
   passedCount: number;
-  totalCount: 3;
+  totalCount: 2;
   allReady: boolean;
 }
 
@@ -67,20 +67,19 @@ export function isFirstTimeWpb0525sDevice(params: {
 }
 
 export function evaluateWpb0525sReadiness(input: Wpb0525sReadinessInput): Wpb0525sReadinessState {
-  const pauseModeReady = Boolean(input.noChargeMode);
   const usbIdleReady = input.chargeState === 0;
   const absCurrentMa = input.batteryCurrent != null ? Math.abs(Math.round(input.batteryCurrent)) : 0;
   const wirelessAwakeReady =
     usbIdleReady && input.batteryCurrent != null && absCurrentMa >= WIRELESS_WAKE_MIN_CURRENT_MA;
-  const passedCount = Number(pauseModeReady) + Number(usbIdleReady) + Number(wirelessAwakeReady);
+  const passedCount = Number(usbIdleReady) + Number(wirelessAwakeReady);
   return {
-    pauseModeReady,
+    chargeState: input.chargeState,
     usbIdleReady,
     wirelessAwakeReady,
     absCurrentMa,
     passedCount,
-    totalCount: 3,
-    allReady: passedCount === 3,
+    totalCount: 2,
+    allReady: passedCount === 2,
   };
 }
 
@@ -88,13 +87,10 @@ export function classifyQi2ToggleError(params: {
   rawMessage: string;
   targetEnabled: boolean;
   modelId: number | null | undefined;
-  noChargeMode: boolean;
+  noChargeMode?: boolean;
   chargeState: number;
   batteryCurrent: number | null | undefined;
 }): string {
-  if (!params.noChargeMode) {
-    return "qi2_err_pause_mode_off";
-  }
   if (params.chargeState !== 0) {
     return "qi2_err_usb_power_active";
   }

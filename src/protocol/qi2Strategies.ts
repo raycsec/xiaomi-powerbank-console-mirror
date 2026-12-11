@@ -100,10 +100,11 @@ export const encryptedQi2Strategy: Qi2Strategy = {
     let timestamp: number;
     let modelId: number | null = null;
 
-    if (client.qi2Session?.snBytes?.length && Number.isInteger(client.qi2Session.timestamp)) {
+    const lockedTs = client.initialHelloTimestamp ?? client.qi2Session?.timestamp;
+    if (client.qi2Session?.snBytes?.length && typeof lockedTs === "number" && Number.isInteger(lockedTs)) {
       snBytes = client.qi2Session.snBytes;
-      timestamp = client.qi2Session.timestamp;
       modelId = client.qi2Session.modelId;
+      timestamp = modelId === 10 && client.initialHelloTimestamp !== null ? client.initialHelloTimestamp : lockedTs;
     } else {
       const { frame: helloFrame, timestamp: freshTs } = buildHelloFrame();
       const helloPayload = await client.requestRawUnlocked(

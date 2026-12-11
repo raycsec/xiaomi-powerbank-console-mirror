@@ -1,6 +1,7 @@
 import type { Wpb0525sReadinessState } from "../protocol/qi2Readiness.js";
 import React from "react";
 import { useI18n } from "../context/I18nContext.js";
+import { CHARGE_STATE_KEYS } from "../protocol/constants.js";
 
 function CheckStatusIcon({ passed }: { passed: boolean }) {
   return (
@@ -73,21 +74,20 @@ export function Wpb0525sGuideButton({
 
 export interface Wpb0525sReadinessCardProps {
   readiness: Wpb0525sReadinessState;
-  onEnableNoChargeMode?: () => void;
 }
 
 export default function Wpb0525sReadinessCard({
   readiness,
-  onEnableNoChargeMode,
 }: Wpb0525sReadinessCardProps) {
   const { t } = useI18n();
+  const chargeModeText = t(CHARGE_STATE_KEYS[readiness.chargeState] || "status_unknown");
 
   return (
     <div className={`qi2-ready-card ${readiness.allReady ? "qi2-ready-card--pass" : "qi2-ready-card--warn"}`}>
       <div className="qi2-ready-card__head">
         <div className="qi2-ready-card__title-wrap">
           <div className="qi2-ready-steps" aria-hidden="true">
-            {[0, 1, 2].map((idx) => (
+            {[0, 1].map((idx) => (
               <span
                 key={idx}
                 className={`qi2-ready-step ${idx < readiness.passedCount ? "is-done" : ""}`}
@@ -109,26 +109,14 @@ export default function Wpb0525sReadinessCard({
       </div>
 
       <div className="qi2-check-list">
-        <div className={`qi2-check-row ${readiness.pauseModeReady ? "qi2-check-row--pass" : "qi2-check-row--fail"}`}>
-          <div className="qi2-check-row__main">
-            <CheckStatusIcon passed={readiness.pauseModeReady} />
-            <span>{readiness.pauseModeReady ? t("qi2_0525s_chk_mode_ok") : t("qi2_0525s_chk_mode_fail")}</span>
-          </div>
-          {readiness.pauseModeReady ? (
-            <span className="pill pill--green">{t("qi2_0525s_item_pass")}</span>
-          ) : onEnableNoChargeMode ? (
-            <button type="button" className="ui-btn ui-btn--mode-off ui-btn--sm" onClick={onEnableNoChargeMode}>
-              {t("qi2_btn_enable_pause_mode")}
-            </button>
-          ) : (
-            <span className="pill pill--red">{t("qi2_0525s_item_fail")}</span>
-          )}
-        </div>
-
         <div className={`qi2-check-row ${readiness.usbIdleReady ? "qi2-check-row--pass" : "qi2-check-row--fail"}`}>
           <div className="qi2-check-row__main">
             <CheckStatusIcon passed={readiness.usbIdleReady} />
-            <span>{readiness.usbIdleReady ? t("qi2_0525s_chk_usb_ok") : t("qi2_0525s_chk_usb_fail")}</span>
+            <span>
+              {readiness.usbIdleReady
+                ? t("qi2_0525s_chk_usb_ok", { state: chargeModeText })
+                : t("qi2_0525s_chk_usb_fail", { state: chargeModeText })}
+            </span>
           </div>
           <span className={`pill ${readiness.usbIdleReady ? "pill--green" : "pill--red"}`}>
             {readiness.usbIdleReady ? t("qi2_0525s_item_pass") : t("qi2_0525s_item_fail")}
@@ -143,7 +131,7 @@ export default function Wpb0525sReadinessCard({
                 ? t("qi2_0525s_chk_wake_ok", { current: readiness.absCurrentMa })
                 : readiness.usbIdleReady
                   ? t("qi2_0525s_chk_wake_fail_idle")
-                  : t("qi2_0525s_chk_wake_fail_usb")}
+                  : t("qi2_0525s_chk_wake_fail_usb", { state: chargeModeText })}
             </span>
           </div>
           <span className={`pill ${readiness.wirelessAwakeReady ? "pill--green" : "pill--red"}`}>

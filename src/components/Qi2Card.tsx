@@ -222,19 +222,8 @@ export default function Qi2Card({
         </div>
       </div>
 
-      {!noChargeMode && !enabled && !show0525sFirstTimeCard && (
-        <div className="qi2-mode-off-bar">
-          <span>{t("webhid_mode_off_warn")}</span>
-          {onEnableNoChargeMode && (
-            <button type="button" className="ui-btn ui-btn--mode-off ui-btn--sm" onClick={onEnableNoChargeMode}>
-              {t("qi2_btn_enable_pause_mode")}
-            </button>
-          )}
-        </div>
-      )}
-
       {show0525sFirstTimeCard && guideExpanded && (
-        <Wpb0525sReadinessCard readiness={readiness} onEnableNoChargeMode={onEnableNoChargeMode} />
+        <Wpb0525sReadinessCard readiness={readiness} />
       )}
 
       {testSitePromptNode}

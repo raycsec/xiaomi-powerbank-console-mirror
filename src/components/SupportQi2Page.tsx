@@ -248,7 +248,7 @@ export default function SupportQi2Page() {
   const runTrial = async (targetEnabled: boolean) => {
     if (busyRef.current) return;
     busyRef.current = true;
-    stopReadinessTimer();
+    stopBackgroundComm();
     setBusy(true);
     setTrialError("");
     setCurrentState({ tone: "blue", text: targetEnabled ? "开启中…" : "关闭中…" });
@@ -301,6 +301,9 @@ export default function SupportQi2Page() {
     } finally {
       busyRef.current = false;
       setBusy(false);
+      if (!noChargeModeRef.current && clientRef.current?.opened) {
+        startBackgroundComm(clientRef.current);
+      }
     }
   };
 
@@ -412,21 +415,9 @@ export default function SupportQi2Page() {
           </p>
         )}
 
-        {!noChargeMode && hello && !show0525sFirstTimeCard && (
-          <div className="qi2-mode-off-bar" style={{ marginBottom: 12 }}>
-            <span>{t("webhid_mode_off_warn")}</span>
-            <button type="button" className="ui-btn ui-btn--amber ui-btn--sm" onClick={() => setNoChargeMode(true)}>
-              {t("qi2_btn_enable_pause_mode")}
-            </button>
-          </div>
-        )}
-
         {show0525sFirstTimeCard && guideExpanded && (
           <div style={{ marginBottom: 12 }}>
-            <Wpb0525sReadinessCard
-              readiness={readiness}
-              onEnableNoChargeMode={() => setNoChargeMode(true)}
-            />
+            <Wpb0525sReadinessCard readiness={readiness} />
           </div>
         )}
 

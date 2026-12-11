@@ -97,5 +97,5 @@ export const CHARGE_STATE_KEYS: Record<number, string> = {
   0: "status_idle",
   1: "status_charging",
   2: "status_discharging",
-  3: "status_unknown",
+  3: "status_passthrough",
 };

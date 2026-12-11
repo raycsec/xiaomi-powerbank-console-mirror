@@ -182,7 +182,7 @@ export default function DevicePanel() {
             <span className="kv-value">
               <span className={`pill ${isNoChargeUsbState ? "pill--green" : "pill--amber"}`}>
                 {isNoChargeUsbState
-                  ? t("webhid_usb_ok")
+                  ? t(CHARGE_STATE_KEYS[liveChargeState] || "status_idle")
                   : `${t(CHARGE_STATE_KEYS[liveChargeState] || "status_unknown")} · ${t("webhid_usb_warn")}`}
               </span>
             </span>

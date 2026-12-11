@@ -76,21 +76,22 @@ test("WPB0525S first-time readiness evaluator, error classifier, and silent getB
   );
 
   const rWarn = evaluateWpb0525sReadiness({ noChargeMode: true, chargeState: 0, batteryCurrent: 0 });
-  assert.equal(rWarn.pauseModeReady, true);
+  assert.equal(rWarn.chargeState, 0);
   assert.equal(rWarn.usbIdleReady, true);
   assert.equal(rWarn.wirelessAwakeReady, false);
-  assert.equal(rWarn.passedCount, 2);
+  assert.equal(rWarn.passedCount, 1);
+  assert.equal(rWarn.totalCount, 2);
   assert.equal(rWarn.allReady, false);
 
   const rUsbFail = evaluateWpb0525sReadiness({ noChargeMode: false, chargeState: 2, batteryCurrent: -600 });
-  assert.equal(rUsbFail.pauseModeReady, false);
+  assert.equal(rUsbFail.chargeState, 2);
   assert.equal(rUsbFail.usbIdleReady, false);
   assert.equal(rUsbFail.wirelessAwakeReady, false);
   assert.equal(rUsbFail.passedCount, 0);
 
-  const rPass = evaluateWpb0525sReadiness({ noChargeMode: true, chargeState: 0, batteryCurrent: 439 });
+  const rPass = evaluateWpb0525sReadiness({ noChargeMode: false, chargeState: 0, batteryCurrent: 439 });
   assert.equal(rPass.allReady, true);
-  assert.equal(rPass.passedCount, 3);
+  assert.equal(rPass.passedCount, 2);
   assert.equal(rPass.absCurrentMa, 439);
 
   assert.equal(
@@ -102,7 +103,7 @@ test("WPB0525S first-time readiness evaluator, error classifier, and silent getB
       chargeState: 0,
       batteryCurrent: 400,
     }),
-    "qi2_err_pause_mode_off",
+    "encrypted: Encrypted Qi2.2 write rejected (status=1)",
   );
   assert.equal(
     classifyQi2ToggleError({
@@ -524,4 +525,123 @@ test("DevTools consoleLog emits structured TX/RX raw & decoded payloads", async 
   assert.equal(helloRx[1].decoded.snLen, 24);
   const battRx = rxLogs.find((a) => a[1].cmd === "0x11");
   assert.equal(battRx[1].decoded.health, 97);
+});
+
+
+test("WPB0525S active polling + heartbeats without pausing preserves initial timestamp across direct enable & disable", async () => {
+  let qi2Enabled = false;
+  let firstHelloTs = null;
+  let mismatchedHelloSeen = false;
+  const sn24 = new Uint8Array(24);
+  sn24.set(new TextEncoder().encode("TEST0525S00000009999"), 0);
+  const handlers = new Set();
+
+  const strictTransport = {
+    kind: "demo",
+    info: { productName: "XiaomiPowerBank", vendorId: 0x2717, productId: 0x5116 },
+    async open() {},
+    async close() {},
+    onInputReport(fn) {
+      handlers.add(fn);
+      return () => handlers.delete(fn);
+    },
+    onDisconnect() {
+      return () => {};
+    },
+    async send(frame) {
+      const cmd = frame[1];
+      const emit = (respCmd, payload) => {
+        const resp = buildCommandFrame(respCmd, payload);
+        queueMicrotask(() => {
+          for (const fn of handlers) fn(resp);
+        });
+      };
+      if (cmd === CMD.HELLO) {
+        const rxTs = new DataView(frame.buffer, frame.byteOffset + 3, 4).getUint32(0, true);
+        if (firstHelloTs === null) {
+          firstHelloTs = rxTs;
+        } else if (rxTs !== firstHelloTs) {
+          mismatchedHelloSeen = true;
+        }
+        const p = new Uint8Array(27);
+        p[0] = 10;
+        p.set(sn24, 2);
+        p[26] = 0;
+        emit(0x10, p);
+      } else if (cmd === CMD.GET_QI2_STATUS) {
+        emit(0x17, new Uint8Array([0, qi2Enabled ? 1 : 0]));
+      } else if (cmd === CMD.GET_BATTERY_INFO) {
+        const p = new Uint8Array(18);
+        p[0] = 0;
+        p[1] = 1;
+        p[2] = 12;
+        p[4] = 99;
+        p[11] = 0x12;
+        p[12] = 88;
+        p[13] = 26;
+        p[14] = 0x10;
+        p[15] = 0x1e;
+        emit(0x11, p);
+      } else if (cmd === CMD.GET_CELL_STATUS) {
+        const p = new Uint8Array(11);
+        emit(0x12, p);
+      } else if (cmd === CMD.SET_QI2_ENCRYPTED) {
+        if (mismatchedHelloSeen) {
+          emit(0xf6, new Uint8Array([1]));
+          return;
+        }
+        const sent = frame.slice(3, 3 + frame[2]);
+        for (const target of [true, false]) {
+          const expected = await buildEncryptedQi2Payload({
+            snBytes: sn24,
+            timestamp: firstHelloTs,
+            health: 99,
+            cycles: 12,
+            enabled: target,
+          });
+          if (sent.length === expected.length && sent.every((b, i) => b === expected[i])) {
+            qi2Enabled = target;
+            emit(0xf6, new Uint8Array([0]));
+            return;
+          }
+        }
+        emit(0xf6, new Uint8Array([1]));
+      }
+    },
+  };
+
+  const client = new HidClient(strictTransport, { consoleLog: false });
+  await client.open();
+  const hello = await client.handshake();
+  assert.equal(client.initialHelloTimestamp, firstHelloTs);
+
+  await client.getBatteryInfo();
+  await client.getCellStatus(2);
+  await client.sendHeartbeat();
+
+  const pPoll1 = client.getBatteryInfo();
+  const pHb1 = client.sendHeartbeat();
+  const resOn = await client.setQi2(true, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 1,
+  });
+  await Promise.all([pPoll1, pHb1]);
+  assert.equal(resOn.status.enabled, true);
+  assert.equal(mismatchedHelloSeen, false);
+  assert.equal(client.initialHelloTimestamp, firstHelloTs);
+
+  await client.getBatteryInfo();
+  await client.sendHeartbeat();
+
+  const pPoll2 = client.getBatteryInfo();
+  const resOff = await client.setQi2(false, hello.modelConfig.capabilities.qi2.protocols, {
+    commandDelayMs: 0,
+    readbackIntervalMs: 1,
+  });
+  await pPoll2;
+  assert.equal(resOff.status.enabled, false);
+  assert.equal(mismatchedHelloSeen, false);
+  assert.equal(client.initialHelloTimestamp, firstHelloTs);
+
+  await client.close();
 });
