@@ -17,7 +17,7 @@ export default function MirrorBanner() {
         <div className="mirror-banner__text">
           <div className="mirror-banner__line1">
             <span>此网站为基于原始hid协议开发的版本</span>
-            <span className="mirror-banner__ver-badge">{UI_BADGE_VERSION}</span>
+            <span className="mirror-banner__ver-badge"><span className="cap-trim">{UI_BADGE_VERSION}</span></span>
             <span>
               | 原网址：{" "}
               <a href={UPSTREAM_URL} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>

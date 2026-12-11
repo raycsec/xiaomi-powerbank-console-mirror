@@ -129,8 +129,8 @@ test("[6] Firmware rejects mismatched-timestamp ciphertext & skips redundant wri
   await client.close();
 });
 
-test("[7] All 24 models & extreme hardware boundaries (WPB1007ZX, P25, -20C, -3000mA, unknown ID)", async () => {
-  assert.equal(POWER_BANK_MODELS.length, 24);
+test("[7] All 26 Xiaomi model configurations & extreme hardware boundaries (WPB1007ZX, P25, -20C, -3000mA, unknown ID)", async () => {
+  assert.equal(POWER_BANK_MODELS.length, 26);
   for (const m of POWER_BANK_MODELS) {
     assert.ok(m.id > 0 && m.model && m.name && m.nameEn && m.connection);
     assert.ok(m.capabilities?.qi2 && m.display);

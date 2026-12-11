@@ -135,21 +135,21 @@ export default function DevicePanel() {
           <div className="steps-grid" style={{ marginTop: 16 }}>
             <div className="step-item">
               <div className="step-head">
-                <span className="step-badge">1</span>
+                <span className="step-badge"><span className="cap-trim">1</span></span>
                 <div className="step-title">{t("how_step1_title")}</div>
               </div>
               <div className="step-desc">{t("how_step1_desc")}</div>
             </div>
             <div className="step-item">
               <div className="step-head">
-                <span className="step-badge">2</span>
+                <span className="step-badge"><span className="cap-trim">2</span></span>
                 <div className="step-title">{t("how_step2_title")}</div>
               </div>
               <div className="step-desc">{t("how_step2_desc")}</div>
             </div>
             <div className="step-item">
               <div className="step-head">
-                <span className="step-badge">3</span>
+                <span className="step-badge"><span className="cap-trim">3</span></span>
                 <div className="step-title">{t("how_step3_title")}</div>
               </div>
               <div className="step-desc">{t("how_step3_desc")}</div>

@@ -85,16 +85,47 @@ test("0x18 decodeTempModel parses official int16 LE highTemp & lowTemp threshold
   assert.equal(res.batteryModel, "SP436678SQ");
 });
 
-test("Complete GB cell database (25 enterprises, 35 Mi codes) & 24 Xiaomi-only models (X005-X010)", () => {
+import { getQi2ModelGroups, getVisibleModels } from "../src/config/models.js";
+import { decodeHelloResponse } from "../src/protocol/decoders.js";
+
+test("Complete GB cell database (25 enterprises, 35 Mi codes), 26 Xiaomi-only configs, WPB1025 MPP 25W enabled & 24B Hello", () => {
   assert.equal(Object.keys(ENTERPRISE_NAMES_ZH).length, 25);
   assert.equal(Object.keys(MI_CODE_TABLE).length, 35);
   const parsed = parseBatteryIdString("GYZ1CDG3F-1HJQ26A0001");
   assert.equal(parsed.fixed.assemblyFactory, "珠海冠宇电池股份有限公司");
   assert.equal(parsed.miCodeInfo.cellModel, "436678N");
 
-  assert.equal(POWER_BANK_MODELS.length, 24);
+  assert.equal(POWER_BANK_MODELS.length, 26);
+  assert.equal(getVisibleModels().length, 25);
   for (const [id, code] of [[24, "X006"], [25, "X007"], [26, "X008"], [27, "X005"], [28, "X009"], [29, "X010"]]) {
     assert.equal(resolveModelConfig(id).model, code);
   }
   assert.equal(POWER_BANK_MODELS.some((m) => m.id >= 40961), false);
+
+  const wpb1025 = resolveModelConfig(12);
+  assert.equal(wpb1025.model, "WPB1025");
+  assert.equal(wpb1025.connection, "C2");
+  assert.equal(wpb1025.capabilities.qi2.mode, "enabled");
+  assert.deepEqual(wpb1025.capabilities.qi2.protocols, ["encrypted", "legacy"]);
+  assert.equal(wpb1025.capabilities.qi2.allowDisable, true);
+
+  const groups = getQi2ModelGroups();
+  assert.deepEqual(groups.supported.map((m) => m.model), ["WPB1025S", "WPB1026S", "WPB0525S", "WPB1025"]);
+  assert.equal(groups.experimental.length, 0);
+
+  const visible = getVisibleModels();
+  assert.equal(visible.some((m) => m.model === "P17" && m.connection === "C1"), true);
+  assert.equal(visible.some((m) => m.model === "P17" && m.connection === "C2"), true);
+  assert.equal(visible.some((m) => m.model === "PB2021" && m.connection === "C1"), true);
+  assert.equal(visible.some((m) => m.model === "PB2021" && m.connection === "C2"), true);
+
+  const hello24 = new Uint8Array(24);
+  hello24[0] = 0x0c;
+  hello24[1] = 0x00;
+  hello24.set(new TextEncoder().encode("TESTSN102500000000021"), 2);
+  hello24[23] = 0x00;
+  const decoded24 = decodeHelloResponse(hello24);
+  assert.equal(decoded24.modelId, 12);
+  assert.equal(decoded24.snBytes.length, 21);
+  assert.equal(decoded24.serialNumber, "TESTSN102500000000021");
 });

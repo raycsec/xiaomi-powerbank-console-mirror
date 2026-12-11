@@ -379,13 +379,17 @@ export default function SupportQi2Page() {
         </div>
       ))}
 
-      <div style={{ fontSize: 14, fontWeight: 700, margin: "18px 4px 10px" }}>{t("support_qi2_group_experimental")}</div>
-      {groups.experimental.map((m: PowerBankModelConfig, idx: number) => (
-        <div key={m.model} className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 22px", marginTop: idx ? 10 : 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700 }}>{idx + 1}. {lang === "en" ? m.nameEn : m.name}</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span className="pill pill--gray mono">{m.connection}</span><span className="pill pill--amber">{m.model} · {t("models_qi2_experimental")}</span></div>
-        </div>
-      ))}
+      {groups.experimental.length > 0 && (
+        <>
+          <div style={{ fontSize: 14, fontWeight: 700, margin: "18px 4px 10px" }}>{t("support_qi2_group_experimental")}</div>
+          {groups.experimental.map((m: PowerBankModelConfig, idx: number) => (
+            <div key={m.model} className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 22px", marginTop: idx ? 10 : 0 }}>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>{idx + 1}. {lang === "en" ? m.nameEn : m.name}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}><span className="pill pill--gray mono">{m.connection}</span><span className="pill pill--amber">{m.model} · {t("models_qi2_experimental")}</span></div>
+            </div>
+          ))}
+        </>
+      )}
 
       {groups.unsupportedFirmware.length > 0 && (
         <>

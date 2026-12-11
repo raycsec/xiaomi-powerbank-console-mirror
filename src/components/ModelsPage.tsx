@@ -81,7 +81,7 @@ export default function ModelsPage() {
             </thead>
             <tbody>
               {filtered.map((m, idx) => (
-                <tr key={m.id}>
+                <tr key={`${m.id}-${m.model}-${m.connection}`}>
                   <td className="mono" style={{ textAlign: "center", color: "var(--text-muted)" }}>{idx + 1}</td>
                   <td style={{ fontWeight: 500 }}>{lang === "en" ? m.nameEn : m.name}</td>
                   <td className="mono" style={{ fontWeight: 600 }}>{m.model}</td>

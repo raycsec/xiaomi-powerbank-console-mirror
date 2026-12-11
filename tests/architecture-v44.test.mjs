@@ -152,8 +152,8 @@ test("LogRingBuffer maintains O(1) bounded capacity, sequence slicing, and level
   assert.equal(ring.size, 0);
 });
 
-test("Data-driven ModelCapabilities cover all 24 models without hardcoded scattering", () => {
-  assert.equal(POWER_BANK_MODELS.length, 24);
+test("Data-driven ModelCapabilities cover all 26 Xiaomi model configurations without hardcoded scattering", () => {
+  assert.equal(POWER_BANK_MODELS.length, 26);
   const c0525 = getModelCapabilities(10);
   assert.equal(c0525.locksInitialHelloTimestamp, true);
   assert.equal(c0525.requiresFirstTimeWirelessWake, true);

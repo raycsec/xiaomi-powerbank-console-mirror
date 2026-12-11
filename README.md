@@ -13,8 +13,8 @@ An unofficial mirror of the Xiaomi Power Bank WebHID console providing MPP 25W w
 ## Core Capabilities
 
 - **Native MPP 25W Control**:
-  - Unified session-latched AES-128-CCM encrypted configuration for `WPB0525S` and `WPB1026S`.
-  - Dual plaintext and encrypted protocol fallback chain for `WPB1025S` hardware batches.
+  - Unified session-latched AES-128-CCM encrypted configuration for `WPB0525S`, `WPB1026S`, and `WPB1025`.
+  - Dual encrypted and plaintext protocol fallback chains for `WPB1025S` and `WPB1025` hardware batches.
   - Device status verification ensuring state consistency before reporting completion.
 - **Web HID Pause-Charge Mode**:
   - Enabled by default to pause background polling and periodic heartbeats after initial device snapshot, keeping the USB HID bus idle while monitoring USB power state (`0x10` / `0x11` `chargeState`).
@@ -24,7 +24,7 @@ An unofficial mirror of the Xiaomi Power Bank WebHID console providing MPP 25W w
   - Disconnect confirmation dialog awaiting firmware `0x05 -> 0x15` USB exit acknowledgement before closing the handle.
   - Firmware CRC-8 defect exemption for `WPB1007ZX` (`modelId = 11`) and 1-byte sliding-window frame resynchronization for oversized (`payloadLength > 60`) or corrupted frames.
 - **Live Battery & Cell Diagnostics**:
-  - Real-time state-of-charge, battery health, cycle count, and per-cell voltage/temperature telemetry across all 24 Xiaomi WebHID power bank configurations.
+  - Real-time state-of-charge, battery health, cycle count, and per-cell voltage/temperature telemetry across all 26 Xiaomi WebHID power bank configurations (24 firmware Model IDs).
   - Per-cell automatic retry on `0x04 -> 0x14` GB cell identity reads, 30 / 32 / 34-byte trailing-bytes compatibility, and `-R-` repurposing flag, checksum, and custom segment decoding.
   - Automatic `0x08 -> 0x18` cell model and temperature protection threshold (`LTT` / `HTT`) query for `modelId > 15` devices with dynamic primary cell-model source selection.
   - Auto-refreshing borderless scrollable protection event history without pagination.
@@ -41,9 +41,9 @@ An unofficial mirror of the Xiaomi Power Bank WebHID console providing MPP 25W w
 | `WPB0525S` | Xiaomi UltraThin Magnetic Power Bank 5000 25W | `10` | `C1` | Supported | Session-encrypted (`0xE6`); first-time activation requires charging-paused state while magnetically attached to a phone with wireless charging active (try another port or an A-to-C cable if power flow is active); subsequent toggles work directly |
 | `WPB1026S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `16` | `C1` | Supported | Session-encrypted (`0xE6`); C-to-C works on ports without USB charging input; try another port or an A-to-C cable if power flow is active |
 | `WPB1025S` | Xiaomi UltraThin Magnetic Power Bank 10000 25W | `9`, `19` | `C1` | Supported | Plaintext (`0x06`) primary with automatic fallback to session-encrypted (`0xE6`) across firmware batches |
-| `WPB1025` | Xiaomi Magnetic Power Bank 10000 25W (Integrated Cable) 2027 | `12` | `C2` | Experimental | Dual session-encrypted (`0xE6`) and plaintext (`0x06`) fallback; behavior may vary by firmware batch |
+| `WPB1025` | Xiaomi Magnetic Power Bank 10000 25W (Integrated Cable) 2027 | `12` | `C2` | Supported | Session-encrypted (`0xE6`) primary with automatic fallback to plaintext (`0x06`) across firmware batches |
 
-All other WebHID-capable Xiaomi power bank models (`PB1067MI`, `P15`, `P17`, `PB2020`, `PB2021`, `PB2045MI`, `PB2067MI`, `P25`, `NPB1055R`, `AC1067`, `WPB1007ZX`, `X005`–`X010`, 24 configurations in total) are supported for battery telemetry, per-cell diagnostics, and protection fault history.
+All other WebHID-capable Xiaomi power bank models (`PB1067MI`, `P15`, `P17`, `PB2020`, `PB2021`, `PB2045MI`, `PB2067MI`, `P25`, `NPB1055R`, `AC1067`, `WPB1007ZX`, `X005`–`X010`, 26 configurations across 24 firmware Model IDs) are supported for battery telemetry, per-cell diagnostics, and protection fault history.
 
 ## USB HID Command Reference
 

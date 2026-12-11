@@ -266,7 +266,7 @@ test("Per-model protocol configuration: WPB0525S & WPB1026S reuse encrypted, WPB
   assert.deepEqual(m1025b.capabilities.qi2.protocols, ["legacy", "encrypted"]);
 
   const m1025c = resolveModelConfig(12);
-  assert.equal(m1025c.capabilities.qi2.mode, "experimental");
+  assert.equal(m1025c.capabilities.qi2.mode, "enabled");
   assert.deepEqual(m1025c.capabilities.qi2.protocols, ["encrypted", "legacy"]);
 
   assert.equal(resolveModelConfig(17).connection, "C1");

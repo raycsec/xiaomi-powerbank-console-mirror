@@ -21,7 +21,7 @@ export default function ProtocolLogList({ logs, emptyText, boxRef }: ProtocolLog
         logs.map((entry, idx) => (
           <div key={`${entry.at}-${idx}`} className="proto-log-row">
             <span className={`proto-dir ${resolveDirectionClass(entry.direction)}`}>
-              {entry.direction}
+              <span className="cap-trim">{entry.direction}</span>
             </span>
             <span className="proto-label">{entry.label}</span>
             <span className="proto-hex mono">{entry.hex}</span>
