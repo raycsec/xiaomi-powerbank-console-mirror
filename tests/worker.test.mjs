@@ -76,7 +76,10 @@ test("Worker full gate flow serves built R2 index.html with nonce & blocks direc
   assert.ok(html.includes("let countdown = 10;"));
   assert.ok(html.includes("let cnCountdown = 3;"));
   assert.ok(html.includes("确认我不在中国大陆地区 (3s)"));
-  assert.ok(html.includes("是否捐赠不影响任何功能"));
+  assert.ok(html.includes("不影响常规功能"));
+  assert.ok(!html.includes("是否捐赠不影响任何功能"));
+  assert.ok(html.includes("开源项目维护不易"));
+  assert.ok(!html.includes("开源维护 · 自愿赞赏"));
   assert.ok(html.includes("重置移动电源并关闭此配置项。"));
   assert.ok(!html.includes("重置移动电源或关闭此配置项。"));
   assert.ok(html.includes("consent-scroll-body"));
@@ -261,4 +264,15 @@ test("Worker CN optimization: same-origin R2 edge cache, ETag 304, Link preload 
   const csp = pageRes.headers.get("content-security-policy") || "";
   assert.ok(csp.includes("connect-src 'self'"));
   assert.ok(!csp.includes("r2.dev"));
+});
+
+test("Worker enforces whole-site HTTPS: redirects plain HTTP GET with 301 and POST with 308 + HSTS", async () => {
+  const getRes = await worker.fetch(new Request("http://example.com/models"), {});
+  assert.equal(getRes.status, 301);
+  assert.equal(getRes.headers.get("location"), "https://example.com/models");
+  assert.match(getRes.headers.get("strict-transport-security") || "", /max-age=31536000/);
+
+  const postRes = await worker.fetch(new Request("http://example.com/api/agree", { method: "POST", body: "{}" }), {});
+  assert.equal(postRes.status, 308);
+  assert.equal(postRes.headers.get("location"), "https://example.com/api/agree");
 });

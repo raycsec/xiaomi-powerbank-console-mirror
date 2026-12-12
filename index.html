@@ -7,6 +7,9 @@
     <title>小米移动电源详情</title>
     <script>
       (function () {
+        if (location.protocol === "http:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+          try { location.replace("https://" + location.host + location.pathname + location.search + location.hash); } catch (e) {}
+        }
         try {
           localStorage.removeItem("mieco_theme");
           localStorage.removeItem("mieco_report_theme");

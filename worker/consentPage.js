@@ -619,6 +619,7 @@ html, body {
 `;
 
 const GATE_THEME_INIT_SCRIPT = `(function(){
+  if (typeof location !== "undefined" && location.protocol === "http:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") { try { location.replace("https://" + location.host + location.pathname + location.search + location.hash); } catch (e) {} }
   function sysTheme() {
     try {
       return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
@@ -957,15 +958,15 @@ export function renderConsentPage({
           ${renderSponsorQrImage(96)}
         </div>
         <div class="sponsor-mobile-dock__info">
-          <span class="gate-pill gate-pill--blue">开源维护 · 自愿赞赏</span>
+          <span class="gate-pill gate-pill--blue">开源项目维护不易</span>
           <p class="sponsor-mobile-dock__title">微信扫一扫 · 给 Ling 赞赏</p>
           <p class="sponsor-mobile-dock__desc">免费无广告，支持后续协议逆向与新机型跟进</p>
-          <p class="sponsor-mobile-dock__note">是否捐赠不影响任何功能</p>
+          <p class="sponsor-mobile-dock__note">不影响常规功能</p>
         </div>
       </aside>
 
       <aside class="sponsor-side-card" aria-label="支持作者">
-        <span class="gate-pill gate-pill--blue">开源维护 · 自愿赞赏</span>
+        <span class="gate-pill gate-pill--blue">开源项目维护不易</span>
         <h2 class="sponsor-side-card__title">请作者喝杯咖啡</h2>
         <p class="sponsor-side-card__desc">
           本工具完全免费、无广告且持续开源。若它帮您顺利查看了电芯健康度或完成机型适配，欢迎扫码赞赏，支持后续协议逆向与新机型跟进。
@@ -974,7 +975,7 @@ export function renderConsentPage({
           ${renderSponsorQrImage(168)}
         </div>
         <p class="sponsor-side-card__cap">微信扫一扫 · 给 Ling 赞赏</p>
-        <p class="sponsor-side-card__note">是否捐赠不影响任何功能</p>
+        <p class="sponsor-side-card__note">不影响常规功能</p>
       </aside>
     </div>
   </main>

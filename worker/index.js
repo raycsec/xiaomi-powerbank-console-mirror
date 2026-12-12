@@ -46,7 +46,7 @@ const ALLOWED_PAGE_ROUTES = new Set([
   "/0525s-test/",
 ]);
 
-function applySecurityHeaders(headers, nonce = null) {
+function applySecurityHeaders(headers, nonce = null, upgradeInsecure = true) {
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
@@ -54,7 +54,7 @@ function applySecurityHeaders(headers, nonce = null) {
   if (nonce) {
     headers.set(
       "Content-Security-Policy",
-      `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none';`,
+      `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none';${upgradeInsecure ? ' upgrade-insecure-requests;' : ''}`,
     );
   }
   return headers;
@@ -277,8 +277,14 @@ async function serveStaticAsset(request, url, env, ctx) {
 export default {
   async fetch(request, env = {}, ctx = null) {
     const url = new URL(request.url);
-    if (url.protocol === "http:" && url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
-      return Response.redirect(`https://${url.host}${url.pathname}${url.search}`, 301);
+    const isLocalHost = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+    const fwdProto = (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
+    if (!isLocalHost && (url.protocol === "http:" || fwdProto === "http")) {
+      const status = request.method === "GET" || request.method === "HEAD" ? 301 : 308;
+      return new Response(null, {
+        status,
+        headers: applySecurityHeaders(new Headers({ Location: `https://${url.host}${url.pathname}${url.search}` }), null, true),
+      });
     }
 
     const scriptNonce = crypto.randomUUID().replace(/-/g, "");
