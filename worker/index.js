@@ -330,7 +330,7 @@ export default {
       return handleConfirmCn(env, authSecret, jsonHeaders);
     }
     if (request.method === "POST" && url.pathname === "/api/agree") {
-      const minWait = Number.isFinite(env.__TEST_MIN_WAIT_MS) ? env.__TEST_MIN_WAIT_MS : 3000;
+      const minWait = Number.isFinite(env.__TEST_MIN_WAIT_MS) ? env.__TEST_MIN_WAIT_MS : 9500;
       return handleAgree(request, env, authSecret, agreeSecret, jsonHeaders, minWait);
     }
 

@@ -199,7 +199,11 @@ const en: Record<string, string> = {
   "trial_state_off": "Disabled",
   "trial_state_failed": "Failed",
   "trial_state_cancelled": "Cancelled",
-  "trial_clear_log": "Clear"
+  "trial_clear_log": "Clear",
+  "theme_dark": "Dark",
+  "theme_light": "Light",
+  "theme_to_dark": "Switch to dark mode",
+  "theme_to_light": "Switch to light mode"
 };
 
 export default en;

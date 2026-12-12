@@ -139,13 +139,13 @@ export async function handleReportFingerprint(request, authSecret, isCN, headers
 
   const now = Date.now();
   const ott = await createSignedToken(
-    { vid: data.visitId || crypto.randomUUID(), jti: crypto.randomUUID(), type: "OTT", isCN, iat: now, exp: now + 60000 },
+    { vid: data.visitId || crypto.randomUUID(), jti: crypto.randomUUID(), type: "OTT", isCN, iat: now, exp: now + 180000 },
     authSecret,
   );
   return Response.json({ ott }, { headers });
 }
 
-export async function handleAgree(request, env, authSecret, agreeSecret, headers, minWaitMs = 3000) {
+export async function handleAgree(request, env, authSecret, agreeSecret, headers, minWaitMs = 9500) {
   const { ott, action_token: actionToken } = await request.json();
   if (!ott) return new Response("Missing OTT", { status: 403, headers });
   const payload = await verifySignedToken(ott, authSecret);

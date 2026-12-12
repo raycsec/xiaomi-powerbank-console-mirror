@@ -10,19 +10,19 @@ export default function ExceptionGuidePage() {
       <article className="card">
         <div className="inner-group">
           <div className="kv-row" style={{ alignItems: "flex-start" }}>
-            <span className="kv-label" style={{ fontWeight: 600, color: "#111827" }}>{t("guide_charge_ht_title")}</span>
+            <span className="kv-label" style={{ fontWeight: 600, color: "var(--text-primary)" }}>{t("guide_charge_ht_title")}</span>
             <span className="kv-value" style={{ textAlign: "left" }}>{t("guide_charge_ht_body")}</span>
           </div>
           <div className="kv-row" style={{ alignItems: "flex-start" }}>
-            <span className="kv-label" style={{ fontWeight: 600, color: "#111827" }}>{t("guide_discharge_ht_title")}</span>
+            <span className="kv-label" style={{ fontWeight: 600, color: "var(--text-primary)" }}>{t("guide_discharge_ht_title")}</span>
             <span className="kv-value" style={{ textAlign: "left" }}>{t("guide_discharge_ht_body")}</span>
           </div>
           <div className="kv-row" style={{ alignItems: "flex-start" }}>
-            <span className="kv-label" style={{ fontWeight: 600, color: "#111827" }}>{t("guide_overvoltage_title")}</span>
+            <span className="kv-label" style={{ fontWeight: 600, color: "var(--text-primary)" }}>{t("guide_overvoltage_title")}</span>
             <span className="kv-value" style={{ textAlign: "left" }}>{t("guide_overvoltage_body")}</span>
           </div>
         </div>
-        <p className="card-subtitle" style={{ marginTop: 14, color: "#b45309" }}>{t("guide_warm_tips")}</p>
+        <p className="card-subtitle" style={{ marginTop: 14, color: "var(--amber-text)" }}>{t("guide_warm_tips")}</p>
       </article>
     </div>
   );

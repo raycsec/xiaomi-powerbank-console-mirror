@@ -71,6 +71,18 @@ test("Worker full gate flow serves built R2 index.html with nonce & blocks direc
   const html = await initRes.text();
   assert.ok(html.includes("知情同意书"));
   assert.ok(html.includes("cn-modal"));
+  assert.ok(html.includes("let countdown = 10;"));
+  assert.ok(html.includes("let cnCountdown = 3;"));
+  assert.ok(html.includes("确认我不在中国大陆地区 (3s)"));
+  assert.ok(html.includes("是否捐赠不影响任何功能"));
+  assert.ok(html.includes("consent-scroll-body"));
+  assert.ok(html.includes("sponsor-side-card"));
+  assert.ok(html.includes("__sponsor_mobile_dock"));
+  assert.ok(!html.includes("__sponsor_dock_expand"));
+  assert.ok(!html.includes("__sponsor_dock_hide"));
+  assert.ok(html.includes("sponsor-qr-img--light"));
+  assert.ok(html.includes("sponsor-qr-img--dark"));
+  assert.ok(html.includes("text-box-trim: trim-both"));
   const cookies = extractCookies(initRes.headers);
   assert.ok(cookies.c_t && cookies.ch_t && cookies.ch_s && cookies.pt_m);
   const cookieHeader = `c_t=${cookies.c_t}; ch_t=${cookies.ch_t}; ch_s=${cookies.ch_s}; pt_m=${cookies.pt_m}`;
@@ -110,6 +122,17 @@ test("Worker full gate flow serves built R2 index.html with nonce & blocks direc
   );
   assert.equal(tooFastRes.status, 403);
   assert.equal(await tooFastRes.text(), "Too Fast");
+
+  const stillUnder10sRes = await worker.fetch(
+    new Request("https://example.com/api/agree", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ott }),
+    }),
+    { XIAOMI_MIRROR: mockR2, __TEST_MIN_WAIT_MS: 9500 },
+  );
+  assert.equal(stillUnder10sRes.status, 403);
+  assert.equal(await stillUnder10sRes.text(), "Too Fast");
 
   const missingCnRes = await worker.fetch(
     new Request("https://example.com/api/agree", {

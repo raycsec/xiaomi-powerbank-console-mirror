@@ -25,6 +25,8 @@ const typeOf = (name) => {
   if (name.endsWith(".css")) return "text/css; charset=utf-8";
   if (name.endsWith(".js") || name.endsWith(".mjs")) return "application/javascript; charset=utf-8";
   if (name.endsWith(".json") || name.endsWith(".map")) return "application/json; charset=utf-8";
+  if (name.endsWith(".cmd")) return "application/x-bat; charset=utf-8";
+  if (name.endsWith(".command") || name.endsWith(".sh")) return "application/x-sh; charset=utf-8";
   if (name.endsWith(".woff2")) return "font/woff2";
   if (name.endsWith(".woff")) return "font/woff";
   if (name.endsWith(".svg")) return "image/svg+xml";

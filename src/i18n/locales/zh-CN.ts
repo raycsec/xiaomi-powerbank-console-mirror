@@ -199,7 +199,11 @@ const zhCN: Record<string, string> = {
   "trial_state_off": "已关闭",
   "trial_state_failed": "失败",
   "trial_state_cancelled": "已取消",
-  "trial_clear_log": "清空"
+  "trial_clear_log": "清空",
+  "theme_dark": "暗色",
+  "theme_light": "亮色",
+  "theme_to_dark": "切换至暗色模式",
+  "theme_to_light": "切换至亮色模式"
 };
 
 export default zhCN;

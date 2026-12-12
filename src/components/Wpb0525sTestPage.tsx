@@ -1,6 +1,6 @@
 import type { BatteryInfo, HandshakeResult, HidLogEntry, Qi2Status } from "../types/domain.js";
 import React, { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import PageHeaderCard from "./PageHeaderCard.js";
 import { HidClient } from "../hid/HidClient.js";
 import { WebHidTransport } from "../hid/WebHidTransport.js";
 import {
@@ -135,24 +135,20 @@ export default function Wpb0525sTestPage() {
   const liveChgState = battery?.chargeState ?? hello?.chargeState ?? null;
 
   return (
-    <div style={{ maxWidth: 820, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <PageHeaderCard
+        title="WPB0525S MPP 25W 验证页"
+        subtitle={`协议版本：${pack.protocolVersion}`}
+        backTo="/"
+        backLabel="← 返回主站"
+      />
       <div className="card">
-        <div className="card-head-row">
-          <div>
-            <h1 className="card-title-lg" style={{ margin: 0 }}>WPB0525S MPP 25W 验证页</h1>
-            <p className="card-subtitle" style={{ marginTop: 4 }}>
-              协议版本：{pack.protocolVersion}
-            </p>
-          </div>
-          <Link to="/" className="ui-btn ui-btn--neutral ui-btn--sm">返回主站</Link>
-        </div>
-
         <div
           style={{
-            marginTop: 12,
+            marginTop: 0,
             padding: "10px 12px",
             borderRadius: 8,
-            background: "var(--surface-subtle, rgba(0,0,0,0.03))",
+            background: "var(--bg-inner)", border: "1px solid var(--border-card)",
             fontSize: 13,
             lineHeight: 1.6,
             color: "var(--text-secondary)",
