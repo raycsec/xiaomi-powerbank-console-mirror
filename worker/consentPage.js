@@ -1,7 +1,8 @@
-import { SPONSOR_QR_DARK_DATA_URI, SPONSOR_QR_LIGHT_DATA_URI } from "./sponsorQrData.js";
+import { SPONSOR_QR_DATA_URI } from "./sponsorQrData.js";
 
 const GATE_SHARED_CSS = `
 :root {
+  color-scheme: light;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
   --font-mono: "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
   --bg-page: #f3f5f9;
@@ -231,20 +232,18 @@ html, body {
   flex-shrink: 0;
 }
 [data-theme="dark"] .sponsor-qr-pad {
-  background: #161f31;
-  border-color: #26354f;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
 }
 .sponsor-qr-img {
   display: block;
   width: 168px;
   height: 168px;
   border-radius: 8px;
+  background: #ffffff;
   user-select: none;
 }
-.sponsor-qr-img--dark { display: none; }
-[data-theme="dark"] .sponsor-qr-img--light { display: none; }
-[data-theme="dark"] .sponsor-qr-img--dark { display: block; }
 
 .sponsor-side-card__cap {
   margin: 11px 0 4px;
@@ -620,22 +619,62 @@ html, body {
 `;
 
 const GATE_THEME_INIT_SCRIPT = `(function(){
+  function sysTheme() {
+    try {
+      return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+    } catch (e) { return "light"; }
+  }
+  function clearLegacy() {
+    try {
+      localStorage.removeItem("mieco_theme");
+      localStorage.removeItem("mieco_report_theme");
+    } catch (e) {}
+  }
+  function syncGateBtn(th) {
+    var isDark = th === "dark";
+    var lbl = document.getElementById("__gate_theme_lbl");
+    if (lbl) lbl.textContent = isDark ? "亮色" : "暗色";
+    var sun = document.getElementById("__gate_icon_sun");
+    var moon = document.getElementById("__gate_icon_moon");
+    if (sun) sun.style.display = isDark ? "block" : "none";
+    if (moon) moon.style.display = isDark ? "none" : "block";
+  }
+  clearLegacy();
+  var initTh = "";
   try {
-    var saved = localStorage.getItem("mieco_theme");
-    var th = (saved === "dark" || saved === "light") ? saved : "light";
-    document.documentElement.setAttribute("data-theme", th);
+    var s = sessionStorage.getItem("mieco_theme_session");
+    if (s === "dark" || s === "light") initTh = s;
   } catch (e) {}
+  if (!initTh) initTh = sysTheme();
+  document.documentElement.setAttribute("data-theme", initTh);
+
   window.__toggleMiecoGateTheme = function () {
     var cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", cur);
-    try { localStorage.setItem("mieco_theme", cur); } catch (e) {}
-    var lbl = document.getElementById("__gate_theme_lbl");
-    if (lbl) lbl.textContent = cur === "dark" ? "亮色" : "暗色";
+    try {
+      if (cur === sysTheme()) sessionStorage.removeItem("mieco_theme_session");
+      else sessionStorage.setItem("mieco_theme_session", cur);
+    } catch (e) {}
+    syncGateBtn(cur);
   };
+
+  try {
+    if (window.matchMedia) {
+      var mql = window.matchMedia("(prefers-color-scheme: dark)");
+      var onSys = function (ev) {
+        var next = ev.matches ? "dark" : "light";
+        try { sessionStorage.removeItem("mieco_theme_session"); } catch (e) {}
+        document.documentElement.setAttribute("data-theme", next);
+        syncGateBtn(next);
+      };
+      if (mql.addEventListener) mql.addEventListener("change", onSys);
+      else if (mql.addListener) mql.addListener(onSys);
+    }
+  } catch (e) {}
+
   document.addEventListener("DOMContentLoaded", function () {
+    syncGateBtn(document.documentElement.getAttribute("data-theme") || sysTheme());
     var tb = document.getElementById("__gate_theme_btn");
-    var lbl = document.getElementById("__gate_theme_lbl");
-    if (lbl) lbl.textContent = document.documentElement.getAttribute("data-theme") === "dark" ? "亮色" : "暗色";
     if (tb) tb.addEventListener("click", window.__toggleMiecoGateTheme);
   });
 })();`;
@@ -645,11 +684,19 @@ export const WEBHID_GATE_SCRIPT = `(function(){
     var hasHid = typeof navigator !== "undefined" && !!navigator.hid && typeof navigator.hid.requestDevice === "function";
     if (hasHid) return;
     window.__mieco_env_blocked = true;
-    var saved = "light";
     try {
-      var s = localStorage.getItem("mieco_theme");
+      localStorage.removeItem("mieco_theme");
+      localStorage.removeItem("mieco_report_theme");
+    } catch(e){}
+    var sysDark = function(){
+      try { return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches); } catch(e){ return false; }
+    };
+    var saved = "";
+    try {
+      var s = sessionStorage.getItem("mieco_theme_session");
       if (s === "dark" || s === "light") saved = s;
     } catch(e){}
+    if (!saved) saved = sysDark() ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", saved);
     var draw = function(){
       try{
@@ -662,7 +709,7 @@ export const WEBHID_GATE_SCRIPT = `(function(){
         var curDark = document.documentElement.getAttribute("data-theme") === "dark";
         document.body.innerHTML =
           '<div class="gate-topbar"><div class="gate-topbar__inner">' +
-            '<div class="gate-brand"><span class="gate-brand__title">小米移动电源 WebHID 控制台</span><span class="gate-ver"><span class="cap-trim">v44</span></span></div>' +
+            '<div class="gate-brand"><span class="gate-brand__title">小米移动电源详情</span><span class="gate-ver"><span class="cap-trim">v44</span></span></div>' +
             '<div class="gate-topbar__actions">' +
               '<button type="button" class="gate-theme-btn" id="__mieco_env_theme"><span class="cap-trim" id="__mieco_env_theme_lbl">' + (curDark ? "亮色" : "暗色") + '</span></button>' +
             '</div>' +
@@ -697,14 +744,34 @@ export const WEBHID_GATE_SCRIPT = `(function(){
             navigator.clipboard.writeText(window.location.href).then(function(){ cp.textContent = "已复制当前网址"; });
           }
         });
+        var syncEnvLbl = function(th){
+          var l = document.getElementById("__mieco_env_theme_lbl");
+          if (l) l.textContent = th === "dark" ? "亮色" : "暗色";
+        };
         var tb = document.getElementById("__mieco_env_theme");
         if (tb) tb.addEventListener("click", function(){
           var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
           document.documentElement.setAttribute("data-theme", next);
-          try { localStorage.setItem("mieco_theme", next); } catch(e){}
-          var l = document.getElementById("__mieco_env_theme_lbl");
-          if (l) l.textContent = next === "dark" ? "亮色" : "暗色";
+          try {
+            var sys = sysDark() ? "dark" : "light";
+            if (next === sys) sessionStorage.removeItem("mieco_theme_session");
+            else sessionStorage.setItem("mieco_theme_session", next);
+          } catch(e){}
+          syncEnvLbl(next);
         });
+        try {
+          if (window.matchMedia) {
+            var mql = window.matchMedia("(prefers-color-scheme: dark)");
+            var onEnvSys = function(ev){
+              var next = ev.matches ? "dark" : "light";
+              try { sessionStorage.removeItem("mieco_theme_session"); } catch(e){}
+              document.documentElement.setAttribute("data-theme", next);
+              syncEnvLbl(next);
+            };
+            if (mql.addEventListener) mql.addEventListener("change", onEnvSys);
+            else if (mql.addListener) mql.addListener(onEnvSys);
+          }
+        } catch(e){}
       }catch(e){}
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", draw);
@@ -716,12 +783,13 @@ function renderGateTopbar() {
   return `<div class="gate-topbar">
     <div class="gate-topbar__inner">
       <div class="gate-brand">
-        <span class="gate-brand__title">小米移动电源 WebHID 控制台</span>
+        <span class="gate-brand__title">小米移动电源详情</span>
         <span class="gate-ver"><span class="cap-trim">v44</span></span>
       </div>
       <div class="gate-topbar__actions">
         <button type="button" class="gate-theme-btn" id="__gate_theme_btn">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13.4 9.95A5.8 5.8 0 0 1 6.05 2.6a5.8 5.8 0 1 0 7.35 7.35Z" stroke-linejoin="round"/></svg>
+          <svg id="__gate_icon_sun" style="display:none" width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.48 3.48l1.13 1.13M11.39 11.39l1.13 1.13M12.52 3.48l-1.13 1.13M4.61 11.39l-1.13 1.13" stroke-linecap="round"/></svg>
+          <svg id="__gate_icon_moon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13.4 9.95A5.8 5.8 0 0 1 6.05 2.6a5.8 5.8 0 1 0 7.35 7.35Z" stroke-linejoin="round"/></svg>
           <span class="cap-trim" id="__gate_theme_lbl">暗色</span>
         </button>
       </div>
@@ -729,9 +797,8 @@ function renderGateTopbar() {
   </div>`;
 }
 
-function renderDualSponsorQrImages(sizePx) {
-  return `<img src="${SPONSOR_QR_LIGHT_DATA_URI}" alt="给 Ling 赞赏" class="sponsor-qr-img sponsor-qr-img--light" width="${sizePx}" height="${sizePx}" />` +
-    `<img src="${SPONSOR_QR_DARK_DATA_URI}" alt="给 Ling 赞赏" class="sponsor-qr-img sponsor-qr-img--dark" width="${sizePx}" height="${sizePx}" />`;
+function renderSponsorQrImage(sizePx) {
+  return `<img src="${SPONSOR_QR_DATA_URI}" alt="给 Ling 赞赏" class="sponsor-qr-img" width="${sizePx}" height="${sizePx}" />`;
 }
 
 export function renderErrorPage({ pathname, scriptNonce }) {
@@ -741,7 +808,7 @@ export function renderErrorPage({ pathname, scriptNonce }) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="renderer" content="webkit" />
-  <title>校验失败 · 小米移动电源控制台</title>
+  <title>校验失败 · 小米移动电源详情</title>
   <style>${GATE_SHARED_CSS}</style>
   <script nonce="${scriptNonce}">${GATE_THEME_INIT_SCRIPT}</script>
   <script nonce="${scriptNonce}">${WEBHID_GATE_SCRIPT}</script>
@@ -792,7 +859,7 @@ export function renderConsentPage({
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="renderer" content="webkit" />
-  <title>知情同意书 · 小米移动电源控制台</title>
+  <title>知情同意书 · 小米移动电源详情</title>
   ${prefetchTags}
   <style>${GATE_SHARED_CSS}</style>
   <script nonce="${scriptNonce}">${GATE_THEME_INIT_SCRIPT}</script>
@@ -863,7 +930,7 @@ export function renderConsentPage({
               <span>无线电频率与航空安全强制声明</span>
             </div>
             <div>
-              MPP 25W 功能在中国大陆境内<strong>不被允许</strong>使用，开启可能影响航空器无线电安全。<strong>请勿</strong>在中国大陆境内或注册于中国大陆航司的航空器上开启或使用此功能；此配置仅可在 360kHz 无线充电频段合法的地区开启。在受限区域或非无线电屏蔽环境内<strong>禁止开启</strong>，如已开启请<strong>立即</strong>重置移动电源或关闭此配置项。
+              MPP 25W 功能在中国大陆境内<strong>不被允许</strong>使用，开启可能影响航空器无线电安全。<strong>请勿</strong>在中国大陆境内或注册于中国大陆航司的航空器上开启或使用此功能；此配置仅可在 360kHz 无线充电频段合法的地区开启。在受限区域或非无线电屏蔽环境内<strong>禁止开启</strong>，如已开启请<strong>立即</strong>重置移动电源并关闭此配置项。
             </div>
           </div>
 
@@ -887,7 +954,7 @@ export function renderConsentPage({
 
       <aside id="__sponsor_mobile_dock" class="sponsor-mobile-dock" aria-label="支持作者">
         <div class="sponsor-qr-pad">
-          ${renderDualSponsorQrImages(96)}
+          ${renderSponsorQrImage(96)}
         </div>
         <div class="sponsor-mobile-dock__info">
           <span class="gate-pill gate-pill--blue">开源维护 · 自愿赞赏</span>
@@ -904,7 +971,7 @@ export function renderConsentPage({
           本工具完全免费、无广告且持续开源。若它帮您顺利查看了电芯健康度或完成机型适配，欢迎扫码赞赏，支持后续协议逆向与新机型跟进。
         </p>
         <div class="sponsor-qr-pad">
-          ${renderDualSponsorQrImages(168)}
+          ${renderSponsorQrImage(168)}
         </div>
         <p class="sponsor-side-card__cap">微信扫一扫 · 给 Ling 赞赏</p>
         <p class="sponsor-side-card__note">是否捐赠不影响任何功能</p>

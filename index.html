@@ -5,6 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="renderer" content="webkit" />
     <title>小米移动电源详情</title>
+    <script>
+      (function () {
+        try {
+          localStorage.removeItem("mieco_theme");
+          localStorage.removeItem("mieco_report_theme");
+        } catch (e) {}
+        var th = "";
+        try {
+          var s = sessionStorage.getItem("mieco_theme_session");
+          if (s === "dark" || s === "light") th = s;
+        } catch (e) {}
+        if (!th) {
+          th = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme", th);
+      })();
+    </script>
     <script defer src="/0525s-test-pack.js" data-wpb0525s-pack="1"></script>
   </head>
   <body>

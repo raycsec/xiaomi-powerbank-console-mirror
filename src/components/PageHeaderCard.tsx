@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useI18n } from "../context/I18nContext.js";
 import type { LocaleCode } from "../types/domain.js";
-import { applyTheme, getInitialTheme, type ThemeMode } from "../utils/theme.js";
+import { applyTheme, getInitialTheme, subscribeSystemTheme, type ThemeMode } from "../utils/theme.js";
 
 const LANG_OPTIONS: readonly { value: LocaleCode; label: string }[] = [
   { value: "zh-CN", label: "中文" },
@@ -30,16 +30,24 @@ export default function PageHeaderCard({
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    applyTheme(theme);
+    applyTheme(theme, false);
   }, [theme]);
 
   useEffect(() => {
     const syncTheme = (event: Event) => {
       const next = (event as CustomEvent<ThemeMode>).detail || getInitialTheme();
-      if (next === "dark" || next === "light") setTheme(next);
+      if (next === "dark" || next === "light") {
+        setTheme((prev) => (prev === next ? prev : next));
+      }
     };
     window.addEventListener("mieco-theme-change", syncTheme);
-    return () => window.removeEventListener("mieco-theme-change", syncTheme);
+    const unsubscribeSys = subscribeSystemTheme((sysTheme) => {
+      setTheme(sysTheme);
+    });
+    return () => {
+      window.removeEventListener("mieco-theme-change", syncTheme);
+      unsubscribeSys();
+    };
   }, []);
 
   useEffect(() => {
@@ -65,6 +73,12 @@ export default function PageHeaderCard({
   const currentLabel = LANG_OPTIONS.find((item) => item.value === lang)?.label ?? "中文";
   const isDark = theme === "dark";
 
+  const handleToggleTheme = () => {
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    applyTheme(next, true);
+    setTheme(next);
+  };
+
   return (
     <header className="card">
       <div className="card-header">
@@ -83,7 +97,7 @@ export default function PageHeaderCard({
             className="theme-toggle-btn"
             aria-label={isDark ? t("theme_to_light") : t("theme_to_dark")}
             title={isDark ? t("theme_to_light") : t("theme_to_dark")}
-            onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+            onClick={handleToggleTheme}
           >
             {isDark ? (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
